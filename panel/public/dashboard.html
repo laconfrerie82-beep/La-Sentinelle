@@ -158,6 +158,7 @@ code{background:#1e1f22;padding:1px 4px;border-radius:3px;font-size:13px}
     <div class="nav-item" data-panel="automod"><span class="ic">🛡️</span><span class="lb">Auto-Modération</span></div>
     <div class="nav-item" data-panel="sondage"><span class="ic">📊</span><span class="lb">Sondages</span></div>
     <div class="nav-item" data-panel="roles"><span class="ic">🏷️</span><span class="lb">Rôles & Tags</span></div>
+    <div class="nav-item" data-panel="structure"><span class="ic">🏗️</span><span class="lb">Structure du serveur</span></div>
     <div class="nav-sec">Contenu</div>
     <div class="nav-item" data-panel="chaines"><span class="ic">📺</span><span class="lb">Chaînes & Réseaux</span></div>
   </nav>
@@ -344,6 +345,33 @@ code{background:#1e1f22;padding:1px 4px;border-radius:3px;font-size:13px}
       </div>
     </div>
 
+    <!-- ═════════ STRUCTURE ═════════ -->
+    <div class="panel" id="panel-structure">
+      <div class="cols">
+        <div class="left">
+          <div class="card">
+            <div class="card-title">🏗️ Plan du serveur</div>
+            <div class="note">Dessine ici les catégories et salons voulus. Le bot <b>crée ce qui manque</b> et ne supprime ni ne renomme jamais rien : tu peux donc compléter ton plan et ré-appliquer à chaque évolution. Un salon qui existe déjà (même nom, même catégorie) est simplement ignoré.</div>
+            <div id="st-cats"></div>
+            <div class="actions">
+              <button class="btn btn-secondary" onclick="stAddCat()">➕ Ajouter une catégorie</button>
+              <button class="btn btn-secondary" onclick="stImport(this)">📥 Importer l'existant</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title">🚀 Appliquer</div>
+            <div class="actions" style="margin-top:0">
+              <button class="btn btn-primary" onclick="stSave(this)">💾 Sauvegarder le plan</button>
+              <button class="btn btn-success" onclick="stApply(this)">🏗️ Créer ce qui manque sur Discord</button>
+            </div>
+            <div id="st-rapport" class="hint" style="margin-top:10px;white-space:pre-wrap"></div>
+            <div class="hint">Le bot a besoin de la permission « Gérer les salons ». « Importer l'existant » remplace le plan affiché par l'organisation actuelle du serveur (hors salons sans catégorie).</div>
+          </div>
+        </div>
+        <div class="preview-col" id="st-preview"></div>
+      </div>
+    </div>
+
     <!-- ═════════ CHAINES ═════════ -->
     <div class="panel" id="panel-chaines">
       <div class="cols">
@@ -401,6 +429,7 @@ const PANELS = {
   automod:   ['Auto-Modération', 'Mots interdits et logs'],
   sondage:   ['Sondages', 'Créer un vote avec réactions'],
   roles:     ['Rôles & Tags', 'Tags de pseudo et gestion des rôles'],
+  structure: ['Structure du serveur', 'Catégories et salons, créés par le bot'],
   chaines:   ['Chaînes & Réseaux', 'YouTube, Twitch, TikTok'],
 };
 const VARS_HELP = {
@@ -900,6 +929,81 @@ async function publierAnnonce(btn) {
   } catch (e) { toast('❌ ' + e.message, 'error'); } finally { busy(btn, false); }
 }
 
+/* ───────── Structure du serveur ───────── */
+let STRUCT = { categories: [] };
+const ST_TYPES = { texte: '#', vocal: '🔊', annonce: '📢', forum: '💬' };
+function stRender() {
+  $('st-cats').innerHTML = STRUCT.categories.length ? STRUCT.categories.map((c, i) => `
+    <div class="champ">
+      <div class="champ-top"><b>📁 Catégorie ${i + 1}</b>
+        <button class="btn btn-secondary btn-sm" style="margin-left:auto" onclick="stMoveCat(${i},-1)">▲</button><button class="btn btn-secondary btn-sm" style="margin-left:0" onclick="stMoveCat(${i},1)">▼</button><button class="btn btn-danger btn-sm" style="margin-left:0" onclick="stDelCat(${i})">🗑️</button></div>
+      <div class="row2"><input type="text" data-c="${i}" data-f="nom" value="${esc(c.nom)}" maxlength="100" placeholder="Nom de la catégorie">
+        <select data-c="${i}" data-f="reserveRoleId"><option value="">Visible par tous</option>${ROLES.map(r => `<option value="${r.id}"${r.id === c.reserveRoleId ? ' selected' : ''}>🔒 Réservée à @${esc(r.name)}</option>`).join('')}</select></div>
+      <div style="margin-top:8px">${c.salons.map((s, j) => `
+        <div class="addrow" style="margin-bottom:6px">
+          <select data-c="${i}" data-s="${j}" data-f="type" style="width:130px">${Object.keys(ST_TYPES).map(t => `<option value="${t}"${t === s.type ? ' selected' : ''}>${ST_TYPES[t]} ${t}</option>`).join('')}</select>
+          <input type="text" data-c="${i}" data-s="${j}" data-f="nom" value="${esc(s.nom)}" maxlength="100" placeholder="nom-du-salon">
+          <button class="btn btn-secondary btn-sm" onclick="stMoveSal(${i},${j},-1)">▲</button><button class="btn btn-secondary btn-sm" onclick="stMoveSal(${i},${j},1)">▼</button><button class="btn btn-danger btn-sm" onclick="stDelSal(${i},${j})">🗑️</button>
+        </div>`).join('')}
+        <button class="btn btn-secondary btn-sm" onclick="stAddSal(${i})">➕ Ajouter un salon</button></div>
+    </div>`).join('') : '<div class="empty">Aucune catégorie. Ajoute-en une ou importe l\'existant.</div>';
+  $('st-cats').querySelectorAll('[data-f]').forEach(el => {
+    const on = () => {
+      const c = STRUCT.categories[+el.dataset.c];
+      if (el.dataset.s !== undefined) c.salons[+el.dataset.s][el.dataset.f] = el.value; else c[el.dataset.f] = el.value;
+      stPreview();
+    };
+    el.addEventListener('input', on); el.addEventListener('change', on);
+  });
+  stPreview();
+}
+function stPreview() {
+  $('st-preview').innerHTML = `<div class="pcard"><div class="card-title">👁️ Aperçu en direct</div>
+    <div class="pv-list">${STRUCT.categories.length ? STRUCT.categories.map(c => `
+      <div class="pv-grp">${c.reserveRoleId ? '🔒 ' : '⌄ '}${esc(c.nom || '(sans nom)')}</div>
+      ${c.salons.map(s => `<div class="pv-line" style="margin:3px 0 3px 10px;color:#b5bac1">${ST_TYPES[s.type] || '#'} ${esc(s.type === 'vocal' ? (s.nom || '…') : (s.nom || '…').toLowerCase().trim().replace(/\s+/g, '-'))}</div>`).join('')}`).join('') : '<div class="empty">Le plan est vide.</div>'}</div>
+    <div class="hint" style="margin-top:12px">Les noms de salons texte sont mis en minuscules avec des tirets par Discord.</div></div>`;
+}
+function stAddCat() { STRUCT.categories.push({ nom: '', reserveRoleId: '', salons: [] }); stRender(); }
+function stDelCat(i) { if (confirm('Retirer cette catégorie du plan ? (rien n\'est supprimé sur Discord)')) { STRUCT.categories.splice(i, 1); stRender(); } }
+function stMoveCat(i, d) { const a = STRUCT.categories, j = i + d; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; stRender(); }
+function stAddSal(i) { STRUCT.categories[i].salons.push({ nom: '', type: 'texte' }); stRender(); }
+function stDelSal(i, j) { STRUCT.categories[i].salons.splice(j, 1); stRender(); }
+function stMoveSal(i, j, d) { const a = STRUCT.categories[i].salons, k = j + d; if (k < 0 || k >= a.length) return; [a[j], a[k]] = [a[k], a[j]]; stRender(); }
+async function stImport(btn) {
+  if (STRUCT.categories.length && !confirm('Remplacer le plan affiché par l\'organisation actuelle du serveur ?')) return;
+  busy(btn, true);
+  try {
+    const r = await api('/api/structure/importer');
+    if (r.success) { STRUCT = r.structure; stRender(); toast('📥 Organisation importée — pense à sauvegarder'); } else toast('❌ ' + r.error, 'error');
+  } catch (e) { toast('❌ ' + e.message, 'error'); }
+  busy(btn, false);
+}
+async function stSave(btn) {
+  const clean = { categories: STRUCT.categories.filter(c => c.nom.trim()) };
+  busy(btn, true);
+  try {
+    const r = await api('/api/config/structure', clean);
+    if (r.success) { STRUCT = r.structure; stRender(); toast('✅ Plan sauvegardé'); } else toast('❌ ' + r.error, 'error');
+  } catch (e) { toast('❌ ' + e.message, 'error'); }
+  busy(btn, false);
+}
+async function stApply(btn) {
+  if (!confirm('Créer sur Discord les catégories et salons qui manquent ? Rien ne sera supprimé ni renommé.')) return;
+  busy(btn, true);
+  try {
+    const s = await api('/api/config/structure', { categories: STRUCT.categories.filter(c => c.nom.trim()) });
+    if (s.success) STRUCT = s.structure;
+    const r = await api('/api/structure/appliquer', {});
+    if (r.success) {
+      const p = r.rapport;
+      $('st-rapport').textContent = `✅ ${p.crees.length} créé(s), ${p.existants} déjà présent(s)` + (p.crees.length ? '\n' + p.crees.join('\n') : '') + (p.erreurs.length ? '\n⚠️ ' + p.erreurs.join('\n⚠️ ') : '');
+      toast(p.erreurs.length ? '⚠️ Terminé avec des erreurs' : '✅ Serveur mis à jour', p.erreurs.length ? 'error' : undefined);
+    } else toast('❌ ' + r.error, 'error');
+  } catch (e) { toast('❌ ' + e.message, 'error'); }
+  busy(btn, false);
+}
+
 /* ───────── Rôles & Tags ───────── */
 const PERM_LABELS = {
   voirSalons: 'Voir les salons', envoyerMessages: 'Envoyer des messages', integrerLiens: 'Intégrer des liens',
@@ -1137,6 +1241,7 @@ async function init() {
   document.querySelectorAll('[data-preview]').forEach(buildPreviewShell);
   document.querySelectorAll('[data-editor]').forEach(bindEditor);
   applyConfig();
+  STRUCT = CFG.structure || { categories: [] }; stRender();
   bindRoles(); applyTags(); loadRoles().catch(() => {}); suivreTags();
   renderChaines();
   Object.keys(EMBEDS).forEach(loadEditor);
