@@ -127,6 +127,14 @@ code{background:#1e1f22;padding:1px 4px;border-radius:3px;font-size:13px}
 .toast.success{background:#1a3a2a;color:#57f287;border:1px solid #23a55a}
 .toast.error{background:#3a1a1a;color:#f28787;border:1px solid #da3633}
 .note{background:#1e1f22;border:1px solid #3f4147;border-radius:8px;padding:10px 12px;font-size:12px;color:#b5bac1;line-height:1.5;margin-bottom:14px}
+.dot{width:14px;height:14px;border-radius:50%;flex-shrink:0}
+.perm-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:6px}
+.perm{display:flex;align-items:center;gap:7px;font-size:13px;color:#dbdee1;background:#1e1f22;border:1px solid #3f4147;border-radius:6px;padding:6px 9px;cursor:pointer}
+.pv-list{background:#2b2d31;border-radius:8px;padding:8px 10px}
+.pv-grp{font-size:11px;font-weight:600;color:#949ba4;text-transform:uppercase;margin:8px 0 4px}
+.pv-mem{display:flex;align-items:center;gap:9px;font-size:15px;padding:3px 0}
+.pv-av{width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px;flex-shrink:0}
+.pv-line{font-size:13px;margin:6px 0;line-height:1.5}
 </style>
 </head>
 <body>
@@ -149,6 +157,7 @@ code{background:#1e1f22;padding:1px 4px;border-radius:3px;font-size:13px}
     <div class="nav-item" data-panel="niveaux"><span class="ic">🏆</span><span class="lb">Niveaux & XP</span></div>
     <div class="nav-item" data-panel="automod"><span class="ic">🛡️</span><span class="lb">Auto-Modération</span></div>
     <div class="nav-item" data-panel="sondage"><span class="ic">📊</span><span class="lb">Sondages</span></div>
+    <div class="nav-item" data-panel="roles"><span class="ic">🏷️</span><span class="lb">Rôles & Tags</span></div>
     <div class="nav-sec">Contenu</div>
     <div class="nav-item" data-panel="chaines"><span class="ic">📺</span><span class="lb">Chaînes & Réseaux</span></div>
   </nav>
@@ -288,6 +297,53 @@ code{background:#1e1f22;padding:1px 4px;border-radius:3px;font-size:13px}
       </div>
     </div>
 
+    <!-- ═════════ RÔLES & TAGS ═════════ -->
+    <div class="panel" id="panel-roles">
+      <div class="cols">
+        <div class="left">
+          <div class="card">
+            <div class="card-title">🏷️ Tags dans les pseudos</div>
+            <div class="note">Le bot ajoute un tag devant (ou derrière) le pseudo, par exemple <code>[TEAM] Jirito</code>. C'est gratuit, automatique, et ça ne s'affiche que sur ce serveur. Le bot ne peut pas renommer le propriétaire du serveur ni les membres dont le rôle est au-dessus du sien.</div>
+            <div class="toggle-row"><div><div class="tl">Tags activés</div></div><label class="switch"><input type="checkbox" id="tg-actif"><span class="slider"></span></label></div>
+            <div class="form-group" style="margin-top:12px"><label>Format</label><input type="text" id="tg-format" maxlength="40" placeholder="[{tag}] {pseudo}"><div class="hint">Utilise <code>{tag}</code> et <code>{pseudo}</code> (obligatoire). Exemples : <code>[{tag}] {pseudo}</code> · <code>{pseudo} | {tag}</code></div></div>
+            <label class="l">Règles (la première qui correspond s'applique)</label>
+            <div id="tg-regles"></div>
+            <div class="addrow"><select id="tg-role"></select><input type="text" id="tg-tag" maxlength="12" placeholder="Tag (12 max)" style="width:150px"><button class="btn btn-secondary btn-sm" title="Style gras italique, proche d'un logo" onclick="$('tg-tag').value=styleTag($('tg-tag').value)">𝙄 Style</button><button class="btn btn-secondary btn-sm" onclick="addRegle()">➕ Ajouter</button></div>
+            <div class="toggle-row" style="margin-top:8px"><div><div class="tl">Réappliquer si le membre retire son tag</div><div class="td">Sinon le tag n'est remis qu'à l'arrivée ou au changement de rôle.</div></div><label class="switch"><input type="checkbox" id="tg-reapp"><span class="slider"></span></label></div>
+            <div class="actions">
+              <button class="btn btn-primary" onclick="saveTags(this)">💾 Sauvegarder</button>
+              <button class="btn btn-success" id="tg-btn-app" onclick="lancerTags('appliquer',this)">⚡ Appliquer à tous</button>
+              <button class="btn btn-secondary" id="tg-btn-ret" onclick="lancerTags('retirer',this)">↩️ Retirer à tous</button>
+            </div>
+            <div class="hint" id="tg-prog" style="margin-top:10px"></div>
+            <div class="hint">Le bot a besoin de la permission « Gérer les pseudos » et son rôle doit être placé au-dessus des membres concernés.</div>
+          </div>
+          <div class="card">
+            <div class="card-title">🎭 Gérer les rôles</div>
+            <div class="note">Un rôle « affiché séparément » avec une couleur et un emoji dans son nom (ex. <code>🛡️ Équipe</code>) distingue ton équipe ou tes membres fidèles. Le bot doit avoir « Gérer les rôles » et son rôle doit être au-dessus de ceux qu'il modifie. Les permissions dangereuses (Administrateur, Gérer le serveur, Gérer les rôles) ne peuvent pas être données depuis le panel.</div>
+            <div id="rl-liste"></div>
+            <div class="sep"></div>
+            <div class="card-title" id="rl-titre">➕ Nouveau rôle</div>
+            <input type="hidden" id="rl-id">
+            <div class="row2">
+              <div class="form-group"><label>Nom (emoji accepté)</label><input type="text" id="rl-nom" maxlength="100" placeholder="🛡️ Équipe"></div>
+              <div class="form-group"><label>Couleur</label><input type="color" id="rl-couleur" value="#5865f2"><div class="hint"><a href="#" onclick="$('rl-couleur').value='#8a2be2';renderRolesPreview();return false">🟣 Violet</a> · <a href="#" onclick="$('rl-couleur').value='#ffffff';renderRolesPreview();return false">⚪ Blanc</a></div></div>
+            </div>
+            <div class="form-group"><label>Icône du rôle (image)</label><input type="file" id="rl-icon" accept="image/png,image/jpeg,image/gif"><div class="hint">Affichée à côté du nom (ton logo). Nécessite un serveur boosté niveau 2. Redimensionnée automatiquement.</div><label class="inline-toggle" style="height:auto;margin-top:6px"><input type="checkbox" id="rl-icon-rm"> Retirer l'icône actuelle</label></div>
+            <div class="toggle-row"><div><div class="tl">Afficher séparément dans la liste des membres</div></div><label class="switch"><input type="checkbox" id="rl-hoist"><span class="slider"></span></label></div>
+            <div class="toggle-row"><div><div class="tl">Mentionnable par tout le monde</div></div><label class="switch"><input type="checkbox" id="rl-mention"><span class="slider"></span></label></div>
+            <label class="l" style="margin-top:12px">Permissions</label>
+            <div id="rl-perms" class="perm-grid"></div>
+            <div class="actions">
+              <button class="btn btn-primary" id="rl-save" onclick="saveRole(this)">✅ Créer le rôle</button>
+              <button class="btn btn-secondary" id="rl-cancel" onclick="resetRoleForm()" style="display:none">Annuler</button>
+            </div>
+          </div>
+        </div>
+        <div class="preview-col" id="roles-preview"></div>
+      </div>
+    </div>
+
     <!-- ═════════ CHAINES ═════════ -->
     <div class="panel" id="panel-chaines">
       <div class="cols">
@@ -344,6 +400,7 @@ const PANELS = {
   niveaux:   ['Niveaux & XP', 'Points, récompenses et annonces'],
   automod:   ['Auto-Modération', 'Mots interdits et logs'],
   sondage:   ['Sondages', 'Créer un vote avec réactions'],
+  roles:     ['Rôles & Tags', 'Tags de pseudo et gestion des rôles'],
   chaines:   ['Chaînes & Réseaux', 'YouTube, Twitch, TikTok'],
 };
 const VARS_HELP = {
@@ -843,6 +900,214 @@ async function publierAnnonce(btn) {
   } catch (e) { toast('❌ ' + e.message, 'error'); } finally { busy(btn, false); }
 }
 
+/* ───────── Rôles & Tags ───────── */
+const PERM_LABELS = {
+  voirSalons: 'Voir les salons', envoyerMessages: 'Envoyer des messages', integrerLiens: 'Intégrer des liens',
+  joindreFichiers: 'Joindre des fichiers', reactions: 'Ajouter des réactions', emojisExternes: 'Emojis externes',
+  historique: 'Voir l\'historique', invitations: 'Créer des invitations', changerPseudo: 'Changer de pseudo',
+  connecter: 'Se connecter en vocal', parler: 'Parler en vocal', video: 'Vidéo / partage d\'écran',
+  gererMessages: 'Gérer les messages', mentionnerTous: 'Mentionner @everyone', gererPseudos: 'Gérer les pseudos',
+  exclure: 'Exclure temporairement', expulser: 'Expulser', bannir: 'Bannir',
+};
+let ROLELIST = [], REGLES = [], TAGPOLL = null, ICONDATA = '';
+// Lettres/chiffres en gras italique (Unicode) pour imiter un logo stylé
+function styleTag(t) {
+  return Array.from(t).map(ch => {
+    const c = ch.codePointAt(0);
+    if (c >= 65 && c <= 90) return String.fromCodePoint(0x1D63C + c - 65);
+    if (c >= 97 && c <= 122) return String.fromCodePoint(0x1D656 + c - 97);
+    if (c >= 48 && c <= 57) return String.fromCodePoint(0x1D7EC + c - 48);
+    return ch;
+  }).join('');
+}
+function bindIcon() {
+  $('rl-icon').addEventListener('change', (e) => {
+    const f = e.target.files[0]; ICONDATA = '';
+    if (!f) return renderRolesPreview();
+    const img = new Image(), url = URL.createObjectURL(f);
+    img.onload = () => {
+      const c = document.createElement('canvas'); c.width = c.height = 128;
+      const x = c.getContext('2d'), side = Math.min(img.width, img.height);
+      x.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 128, 128);
+      ICONDATA = c.toDataURL('image/png'); URL.revokeObjectURL(url); renderRolesPreview();
+    };
+    img.onerror = () => toast('Image illisible.', 'error');
+    img.src = url;
+  });
+}
+
+function roleById(id) { return ROLELIST.find(r => r.id === id) || ROLES.find(r => r.id === id); }
+function roleLabel(id) { return id === 'everyone' ? 'Tous les membres' : (roleById(id)?.name || '(rôle supprimé)'); }
+function hexOf(c) { return '#' + (c || 0).toString(16).padStart(6, '0'); }
+function colorCss(c) { return c ? hexOf(c) : '#dbdee1'; }
+
+function renderPermGrid(sel) {
+  $('rl-perms').innerHTML = Object.entries(PERM_LABELS).map(([k, l]) =>
+    `<label class="perm"><input type="checkbox" data-perm="${k}"${sel && sel[k] ? ' checked' : ''}> ${esc(l)}</label>`).join('');
+  $('rl-perms').querySelectorAll('input').forEach(i => i.addEventListener('change', renderRolesPreview));
+}
+function fillRoleSelect() {
+  const keep = $('tg-role').value;
+  $('tg-role').innerHTML = '<option value="">Choisir un rôle…</option><option value="everyone">👥 Tous les membres</option>' +
+    ROLES.map(r => `<option value="${r.id}">@ ${esc(r.name)}</option>`).join('');
+  $('tg-role').value = keep;
+}
+function renderRegles() {
+  $('tg-regles').innerHTML = REGLES.length
+    ? REGLES.map((r, i) => `<div class="item"><div class="grow"><span class="nm">${esc(roleLabel(r.roleId))}</span> → <code>${esc(r.tag)}</code></div><button class="btn btn-danger btn-sm" onclick="delRegle(${i})">🗑️</button></div>`).join('')
+    : '<div class="empty">Aucune règle pour le moment.</div>';
+  renderRolesPreview();
+}
+function addRegle() {
+  const roleId = $('tg-role').value, tag = $('tg-tag').value.trim();
+  if (!roleId || !tag) return toast('Choisis un rôle et saisis un tag.', 'error');
+  if (REGLES.some(r => r.roleId === roleId)) return toast('Ce rôle a déjà une règle.', 'error');
+  REGLES.push({ roleId, tag }); $('tg-tag').value = ''; $('tg-role').value = '';
+  renderRegles();
+  toast('Règle ajoutée — clique sur Sauvegarder pour l\'enregistrer');
+}
+function delRegle(i) { REGLES.splice(i, 1); renderRegles(); }
+
+async function saveTags(btn) {
+  busy(btn, true);
+  try {
+    const r = await api('/api/config/tags', { actif: $('tg-actif').checked, format: $('tg-format').value, regles: REGLES, reappliquer: $('tg-reapp').checked });
+    if (r.success) { CFG.tags = r.tags; toast('✅ Tags sauvegardés'); } else toast('❌ ' + r.error, 'error');
+  } catch (e) { toast('❌ ' + e.message, 'error'); }
+  busy(btn, false);
+}
+async function lancerTags(mode, btn) {
+  const txt = mode === 'appliquer' ? 'Appliquer les tags à tous les membres maintenant ?' : 'Retirer les tags de tous les membres ?';
+  if (!confirm(txt)) return;
+  busy(btn, true);
+  try {
+    const r = await api('/api/tags/appliquer', { mode });
+    if (r.success) { toast('⏳ Traitement lancé en arrière-plan'); suivreTags(); } else toast('❌ ' + r.error, 'error');
+  } catch (e) { toast('❌ ' + e.message, 'error'); }
+  busy(btn, false);
+}
+async function suivreTags() {
+  clearTimeout(TAGPOLL);
+  try {
+    const s = await api('/api/tags/statut');
+    if (s.total) {
+      $('tg-prog').textContent = (s.enCours ? '⏳ En cours : ' : '✅ Terminé : ') + `${s.fait}/${s.total} membres · ${s.modifies} modifiés · ${s.impossibles} impossibles (propriétaire / rôle supérieur) · ${s.erreurs} erreurs`;
+    }
+    if (s.enCours) TAGPOLL = setTimeout(suivreTags, 2000);
+  } catch (e) { /* silencieux */ }
+}
+
+async function loadRoles() {
+  const r = await api('/api/roles');
+  if (r.success) ROLELIST = r.roles; else toast('❌ ' + r.error, 'error');
+  renderRoleList();
+}
+function renderRoleList() {
+  $('rl-liste').innerHTML = ROLELIST.length ? ROLELIST.map(r => `
+    <div class="item"><span class="dot" style="background:${colorCss(r.color)}"></span>
+      <div class="grow"><span class="nm" style="color:${colorCss(r.color)}">${esc(r.name)}</span>
+      <div class="ur">${r.hoist ? 'affiché séparément' : 'non séparé'}${r.managed ? ' · géré par une intégration' : (r.editable ? '' : ' · au-dessus du bot (non modifiable)')}</div></div>
+      ${r.editable ? `<button class="btn btn-secondary btn-sm" onclick="editRole('${r.id}')">✏️</button><button class="btn btn-danger btn-sm" onclick="delRole('${r.id}')">🗑️</button>` : ''}
+    </div>`).join('') : '<div class="empty">Aucun rôle.</div>';
+  renderRolesPreview();
+}
+function resetRoleForm() {
+  $('rl-id').value = ''; $('rl-nom').value = ''; $('rl-couleur').value = '#5865f2';
+  ICONDATA = ''; $('rl-icon').value = ''; $('rl-icon-rm').checked = false;
+  $('rl-hoist').checked = false; $('rl-mention').checked = false; renderPermGrid({ voirSalons: true, envoyerMessages: true, reactions: true, integrerLiens: true, historique: true, connecter: true, parler: true, changerPseudo: true });
+  $('rl-titre').textContent = '➕ Nouveau rôle'; $('rl-save').textContent = '✅ Créer le rôle'; $('rl-cancel').style.display = 'none';
+  renderRolesPreview();
+}
+function editRole(id) {
+  const r = ROLELIST.find(x => x.id === id); if (!r) return;
+  $('rl-id').value = id; $('rl-nom').value = r.name; $('rl-couleur').value = r.color ? hexOf(r.color) : '#99aab5';
+  $('rl-hoist').checked = r.hoist; $('rl-mention').checked = r.mentionable; renderPermGrid(r.permissions);
+  $('rl-titre').textContent = '✏️ Modifier le rôle'; $('rl-save').textContent = '💾 Enregistrer les modifications'; $('rl-cancel').style.display = '';
+  $('rl-nom').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  renderRolesPreview();
+}
+function roleFormData() {
+  const permissions = {};
+  $('rl-perms').querySelectorAll('input[data-perm]').forEach(i => { permissions[i.dataset.perm] = i.checked; });
+  return { icon: ICONDATA || undefined, iconRemove: $('rl-icon-rm').checked || undefined, name: $('rl-nom').value.trim(), color: $('rl-couleur').value, hoist: $('rl-hoist').checked, mentionable: $('rl-mention').checked, permissions };
+}
+function refreshRoles() {
+  return api('/api/guild/roles').then(list => {
+    ROLES = list;
+    const saved = [...document.querySelectorAll('select.sel-role')].map(s => [s, s.value]);
+    populateSelects(); saved.forEach(([s, v]) => { s.value = v; });
+    fillRoleSelect(); renderRegles();
+  });
+}
+async function saveRole(btn) {
+  const id = $('rl-id').value, d = roleFormData();
+  if (!d.name) return toast('Donne un nom au rôle.', 'error');
+  busy(btn, true);
+  try {
+    const r = id ? await api('/api/roles/' + id, d, 'PATCH') : await api('/api/roles', d);
+    if (r.success) { toast(id ? '✅ Rôle modifié' : '✅ Rôle créé'); resetRoleForm(); await loadRoles(); await refreshRoles(); }
+    else toast('❌ ' + r.error, 'error');
+  } catch (e) { toast('❌ ' + e.message, 'error'); }
+  busy(btn, false);
+}
+async function delRole(id) {
+  const r0 = ROLELIST.find(x => x.id === id);
+  if (!confirm(`Supprimer le rôle « ${r0 ? r0.name : id} » ? Cette action est définitive.`)) return;
+  try {
+    const r = await api('/api/roles/' + id, undefined, 'DELETE');
+    if (r.success) { toast('🗑️ Rôle supprimé'); REGLES = REGLES.filter(x => x.roleId !== id); if ($('rl-id').value === id) resetRoleForm(); await loadRoles(); await refreshRoles(); }
+    else toast('❌ ' + r.error, 'error');
+  } catch (e) { toast('❌ ' + e.message, 'error'); }
+}
+
+function exemplePseudo() { return 'Jirito'; }
+function renderTagNick(roleId) {
+  const rule = REGLES.find(r => r.roleId === roleId) || REGLES.find(r => r.roleId === 'everyone');
+  const fmt = $('tg-format').value || '[{tag}] {pseudo}';
+  if (!$('tg-actif').checked || !rule || !fmt.includes('{pseudo}')) return exemplePseudo();
+  return fmt.split('{tag}').join(rule.tag).split('{pseudo}').join(exemplePseudo());
+}
+function renderRolesPreview() {
+  const el = $('roles-preview'); if (!el) return;
+  const form = $('rl-nom') ? roleFormData() : null;
+  const editId = $('rl-id') ? $('rl-id').value : '';
+  const formColor = form ? parseInt(form.color.replace('#', ''), 16) : 0;
+  // Groupes affichés : rôles "séparés" existants (avec la version en cours d'édition) + le rôle du formulaire
+  const groups = ROLELIST.filter(r => r.id !== editId && r.hoist && !r.managed).map(r => ({ nom: r.name, couleur: r.color, id: r.id }));
+  if (form && form.name && form.hoist) groups.unshift({ nom: form.name, couleur: formColor, id: editId || 'nouveau', nouveau: true });
+  const membres = groups.slice(0, 5).map((g, i) => {
+    const nick = renderTagNick(g.id);
+    return `<div class="pv-grp">${esc(g.nom)} — 1</div>
+      <div class="pv-mem"><div class="pv-av" style="background:${colorCss(g.couleur)}">${esc(exemplePseudo()[0])}</div>${g.nouveau && ICONDATA ? `<img src="${ICONDATA}" alt="" style="width:16px;height:16px;border-radius:3px">` : ''}<span style="color:${colorCss(g.couleur)}">${esc(nick)}</span>${g.nouveau ? '<span class="app-badge">APERÇU</span>' : ''}</div>`;
+  }).join('') || '<div class="empty">Aucun rôle affiché séparément pour le moment.</div>';
+  const pseudoRegle = REGLES.length ? REGLES.map(r => `<div class="pv-line"><span class="mention">@${esc(roleLabel(r.roleId))}</span> → <b>${esc(renderTagNick(r.roleId))}</b></div>`).join('') : '<div class="empty">Ajoute une règle pour voir le pseudo obtenu.</div>';
+  const ok = $('tg-actif') && $('tg-actif').checked;
+  el.innerHTML = `
+    <div class="pcard">
+      <div class="card-title">👁️ Aperçu en direct</div>
+      <label class="l">Liste des membres</label>
+      <div class="pv-list">${membres}
+        <div class="pv-grp">En ligne — 1</div>
+        <div class="pv-mem"><div class="pv-av" style="background:#4e5058">${esc(exemplePseudo()[0])}</div><span>${esc(renderTagNick(''))}</span></div>
+      </div>
+      <label class="l" style="margin-top:14px">Pseudos obtenus ${ok ? '' : '<span class="hint">(tags désactivés)</span>'}</label>
+      ${pseudoRegle}
+      <div class="hint" style="margin-top:12px">Exemple avec le pseudo « ${esc(exemplePseudo())} ».</div>
+    </div>`;
+}
+function applyTags() {
+  const t = CFG.tags || {};
+  $('tg-actif').checked = !!t.actif; $('tg-format').value = t.format || '[{tag}] {pseudo}'; $('tg-reapp').checked = t.reappliquer !== false;
+  REGLES = (t.regles || []).map(r => ({ roleId: r.roleId, tag: r.tag }));
+  fillRoleSelect(); renderRegles();
+}
+function bindRoles() {
+  renderPermGrid(); resetRoleForm(); bindIcon();
+  ['tg-actif', 'tg-format', 'tg-reapp', 'rl-nom', 'rl-couleur', 'rl-hoist', 'rl-mention'].forEach(id => {
+    $(id).addEventListener('input', renderRolesPreview); $(id).addEventListener('change', renderRolesPreview);
+  });
+}
+
 /* ───────── Chargement des réglages dans les champs ───────── */
 function applyConfig() {
   const b = CFG.bienvenue, r = CFG.reglement, n = CFG.niveaux, a = CFG.automod;
@@ -872,6 +1137,7 @@ async function init() {
   document.querySelectorAll('[data-preview]').forEach(buildPreviewShell);
   document.querySelectorAll('[data-editor]').forEach(bindEditor);
   applyConfig();
+  bindRoles(); applyTags(); loadRoles().catch(() => {}); suivreTags();
   renderChaines();
   Object.keys(EMBEDS).forEach(loadEditor);
 
