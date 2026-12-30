@@ -364,6 +364,8 @@ code{background:#1e1f22;padding:1px 4px;border-radius:3px;font-size:13px}
               <button class="btn btn-primary" onclick="stSave(this)">💾 Sauvegarder le plan</button>
               <button class="btn btn-success" onclick="stApply(this)">🏗️ Créer ce qui manque sur Discord</button>
             </div>
+            <label class="inline-toggle" style="height:auto;margin-top:12px;color:#f28787"><input type="checkbox" id="st-clean"> 🧹 Mode nettoyage : supprimer aussi les salons et catégories qui ne sont pas dans le plan</label>
+            <div class="hint">Irréversible : un salon supprimé perd tous ses messages. Tu verras d'abord la liste de ce qui sera supprimé. Les salons utilisés par le bot (bienvenue, règlement, logs, annonces) et les salons système de Discord sont toujours conservés.</div>
             <div id="st-rapport" class="hint" style="margin-top:10px;white-space:pre-wrap"></div>
             <div class="hint">Le bot a besoin de la permission « Gérer les salons ». « Importer l'existant » remplace le plan affiché par l'organisation actuelle du serveur (hors salons sans catégorie).</div>
           </div>
@@ -989,15 +991,32 @@ async function stSave(btn) {
   busy(btn, false);
 }
 async function stApply(btn) {
-  if (!confirm('Créer sur Discord les catégories et salons qui manquent ? Rien ne sera supprimé ni renommé.')) return;
+  const clean = $('st-clean').checked;
   busy(btn, true);
   try {
-    const s = await api('/api/config/structure', { categories: STRUCT.categories.filter(c => c.nom.trim()) });
-    if (s.success) STRUCT = s.structure;
-    const r = await api('/api/structure/appliquer', {});
+    const s0 = await api('/api/config/structure', { categories: STRUCT.categories.filter(c => c.nom.trim()) });
+    if (s0.success) STRUCT = s0.structure;
+    let body = {};
+    if (clean) {
+      const a = await api('/api/structure/apercu', {});
+      if (!a.success) { toast('❌ ' + a.error, 'error'); busy(btn, false); return; }
+      const p = a.apercu;
+      $('st-rapport').textContent = `🧹 APERÇU — rien n'est encore supprimé\n` +
+        `À créer : ${p.aCreer.length}${p.aCreer.length ? ' (' + p.aCreer.join(', ') + ')' : ''}\n` +
+        `À déplacer (messages conservés) : ${p.aDeplacer.length}${p.aDeplacer.length ? ' (' + p.aDeplacer.join(', ') + ')' : ''}\n` +
+        `À SUPPRIMER : ${p.aSupprimer.length}\n` + p.aSupprimer.map(x => '  ✖ ' + x).join('\n') +
+        (p.proteges.length ? '\nConservés par sécurité :\n' + p.proteges.map(x => `  🛡️ ${x.nom} (${x.raison})`).join('\n') : '');
+      if (!p.aSupprimer.length) { toast('Rien à supprimer : le serveur correspond déjà au plan.'); }
+      const rep = prompt(`${p.aSupprimer.length} élément(s) vont être SUPPRIMÉS DÉFINITIVEMENT, avec tous leurs messages.\nPour confirmer, tape exactement : SUPPRIMER`);
+      if (rep !== 'SUPPRIMER') { toast('Annulé : rien n\'a été supprimé.'); busy(btn, false); return; }
+      body = { supprimer: true, confirmation: 'SUPPRIMER' };
+    } else if (!confirm('Créer sur Discord les catégories et salons qui manquent ? Rien ne sera supprimé ni renommé.')) { busy(btn, false); return; }
+    const r = await api('/api/structure/appliquer', body);
     if (r.success) {
       const p = r.rapport;
-      $('st-rapport').textContent = `✅ ${p.crees.length} créé(s), ${p.existants} déjà présent(s)` + (p.crees.length ? '\n' + p.crees.join('\n') : '') + (p.erreurs.length ? '\n⚠️ ' + p.erreurs.join('\n⚠️ ') : '');
+      $('st-rapport').textContent = `✅ ${p.crees.length} créé(s), ${p.existants} déjà présent(s)` + (p.deplaces.length ? `, ${p.deplaces.length} déplacé(s)` : '') + (p.supprimes.length ? `, ${p.supprimes.length} supprimé(s)` : '') +
+        (p.crees.length ? '\n' + p.crees.join('\n') : '') + (p.deplaces.length ? '\n↪ ' + p.deplaces.join('\n↪ ') : '') + (p.supprimes.length ? '\n✖ ' + p.supprimes.join('\n✖ ') : '') +
+        (p.erreurs.length ? '\n⚠️ ' + p.erreurs.join('\n⚠️ ') : '');
       toast(p.erreurs.length ? '⚠️ Terminé avec des erreurs' : '✅ Serveur mis à jour', p.erreurs.length ? 'error' : undefined);
     } else toast('❌ ' + r.error, 'error');
   } catch (e) { toast('❌ ' + e.message, 'error'); }
