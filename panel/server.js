@@ -42,6 +42,7 @@ const DEFAULT_CONFIG = {
   bienvenue: { actif: false, salonId: '', message: 'Bienvenue sur le serveur {user} ! Tu es notre {count}ème membre.', mention: true, embed: true, mp: false },
   reglement: { salonId: '', messageId: '', roleAcceptationId: '', emoji: '✅', titre: 'Règlement du serveur', contenu: '' },
   automod: { actif: false, supprimerAuto: true, avertirMembre: true, salonLogsId: '', motsInterdits: [] },
+  structure: { categories: [] },
   tags: { actif: false, format: '[{tag}] {pseudo}', regles: [], reappliquer: true, anciens: [] },
   niveaux: { actif: false, xpParMessage: 15, xpParMinuteVocal: 8, cooldownMessages: 60, salonAnnonceId: '', recompenses: [] },
 };
@@ -578,6 +579,103 @@ app.post('/api/tags/appliquer', requireAuth, requireGuild, async (req, res) => {
 });
 
 app.get('/api/tags/statut', requireAuth, requireGuild, (req, res) => res.json(tagsMod.statut(req.session.guildId)));
+
+// ── API : structure du serveur (ajout uniquement) ────────────
+const TYPES_SALON = { texte: 0, vocal: 2, annonce: 5, forum: 15 };
+const TYPE_NOM = { 0: 'texte', 2: 'vocal', 5: 'annonce', 15: 'forum' };
+const normNom = (s) => String(s || '').toLowerCase().trim().replace(/\s+/g, '-').replace(/-+/g, '-').slice(0, 100);
+const sleep2 = (ms) => new Promise(r => setTimeout(r, ms));
+
+function cleanStructure(b) {
+  const cats = [];
+  let total = 0;
+  for (const c of Array.isArray(b?.categories) ? b.categories.slice(0, 30) : []) {
+    const nom = String(c?.nom || '').trim().slice(0, 100);
+    if (!nom) continue;
+    const salons = [];
+    for (const s of Array.isArray(c.salons) ? c.salons.slice(0, 50) : []) {
+      const sn = String(s?.nom || '').trim().slice(0, 100);
+      const type = TYPES_SALON[s?.type] !== undefined ? s.type : 'texte';
+      if (!sn || ++total > 200) continue;
+      salons.push({ nom: sn, type });
+    }
+    cats.push({ nom, reserveRoleId: isId(String(c.reserveRoleId)) ? String(c.reserveRoleId) : '', salons });
+  }
+  return { categories: cats };
+}
+
+app.get('/api/structure', requireAuth, requireGuild, (req, res) => {
+  res.json(getConfig(req.session.guildId).structure || { categories: [] });
+});
+
+app.post('/api/config/structure', requireAuth, requireGuild, (req, res) => {
+  const structure = cleanStructure(req.body);
+  const config = getConfig(req.session.guildId);
+  config.structure = structure;
+  saveConfig(req.session.guildId, config);
+  res.json({ success: true, structure });
+});
+
+// Lit l'organisation actuelle du serveur pour la charger dans l'éditeur
+app.get('/api/structure/importer', requireAuth, requireGuild, async (req, res) => {
+  try {
+    const r = await axios.get(`${API}/guilds/${req.session.guildId}/channels`, bot());
+    const all = r.data.slice().sort((a, b) => a.position - b.position);
+    const cats = all.filter(c => c.type === 4);
+    const mk = (c) => ({ nom: c.name, type: TYPE_NOM[c.type] });
+    const out = cats.map(c => ({ nom: c.name, reserveRoleId: '', salons: all.filter(x => x.parent_id === c.id && TYPE_NOM[x.type]).map(mk) }));
+    const libres = all.filter(x => !x.parent_id && x.type !== 4 && TYPE_NOM[x.type]);
+    if (libres.length) out.unshift({ nom: '(sans catégorie)', reserveRoleId: '', libre: true, salons: libres.map(mk) });
+    res.json({ success: true, structure: cleanStructure({ categories: out.filter(c => !c.libre).concat([]) }), libres: libres.length });
+  } catch (err) { res.status(400).json({ success: false, error: err.response?.data?.message || err.message }); }
+});
+
+async function creer(guildId, body, raison) {
+  const h = { headers: { ...bot().headers, 'X-Audit-Log-Reason': encodeURIComponent(raison) } };
+  for (let essai = 0; essai < 2; essai++) {
+    try { return (await axios.post(`${API}/guilds/${guildId}/channels`, body, h)).data; }
+    catch (err) {
+      const wait = err.response?.status === 429 ? Math.ceil((err.response.data?.retry_after || 1) * 1000) : 0;
+      if (!wait || essai) throw err;
+      await sleep2(wait + 100);
+    }
+  }
+}
+
+app.post('/api/structure/appliquer', requireAuth, requireGuild, async (req, res) => {
+  const guildId = req.session.guildId;
+  const plan = getConfig(guildId).structure || { categories: [] };
+  if (!plan.categories.length) return res.json({ success: false, error: 'Le plan est vide : ajoute des catégories et sauvegarde.' });
+  const raison = `Panel : ${req.session.user.username}`;
+  const rapport = { crees: [], existants: 0, erreurs: [] };
+  try {
+    const exist = (await axios.get(`${API}/guilds/${guildId}/channels`, bot())).data;
+    if (exist.length + plan.categories.length > 480) return res.json({ success: false, error: 'Trop de salons : proche de la limite de 500 de Discord.' });
+    for (const cat of plan.categories) {
+      try {
+        let c = exist.find(x => x.type === 4 && normNom(x.name) === normNom(cat.nom));
+        if (c) rapport.existants++;
+        else {
+          const perms = cat.reserveRoleId ? [
+            { id: guildId, type: 0, deny: '1024' },
+            { id: cat.reserveRoleId, type: 0, allow: '1024' },
+            { id: DISCORD_CLIENT_ID, type: 1, allow: String(1024 | 2048 | 1048576) },
+          ] : undefined;
+          c = await creer(guildId, { name: cat.nom, type: 4, ...(perms ? { permission_overwrites: perms } : {}) }, raison);
+          exist.push(c); rapport.crees.push(`📁 ${cat.nom}`); await sleep2(350);
+        }
+        for (const s of cat.salons) {
+          try {
+            if (exist.find(x => x.parent_id === c.id && normNom(x.name) === normNom(s.nom))) { rapport.existants++; continue; }
+            const n = await creer(guildId, { name: s.nom, type: TYPES_SALON[s.type], parent_id: c.id }, raison);
+            exist.push(n); rapport.crees.push(`${s.type === 'vocal' ? '🔊' : '#'} ${s.nom}`); await sleep2(350);
+          } catch (err) { rapport.erreurs.push(`${s.nom} : ${err.response?.data?.message || err.message}`); }
+        }
+      } catch (err) { rapport.erreurs.push(`${cat.nom} : ${err.response?.data?.message || err.message}`); }
+    }
+    res.json({ success: true, rapport });
+  } catch (err) { res.status(400).json({ success: false, error: err.response?.data?.code === 50013 ? 'Le bot n\'a pas la permission « Gérer les salons ».' : (err.response?.data?.message || err.message) }); }
+});
 
 // ── API : chaînes ────────────────────────────────────────────
 const URL_PLATEFORMES = { youtube: ['youtube.com', 'youtu.be'], twitch: ['twitch.tv'], tiktok: ['tiktok.com'] };
