@@ -813,6 +813,35 @@ app.post('/api/chaines', requireAuth, requireGuild, (req, res) => {
   res.json({ success: true, chaines });
 });
 
+app.patch('/api/chaines/:id', requireAuth, requireGuild, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const chaines = getChaines(req.session.guildId);
+  const c = chaines.find(x => x.id === id);
+  if (!c) return res.json({ success: false, error: 'Chaîne introuvable.' });
+  const b = req.body || {};
+  const plateforme = String(b.plateforme || c.plateforme);
+  const nom = String(b.nom ?? c.nom).trim().slice(0, 80);
+  const url = String(b.url ?? c.url).trim().slice(0, 300);
+  if (!URL_PLATEFORMES[plateforme]) return res.json({ success: false, error: 'Plateforme invalide.' });
+  if (!nom) return res.json({ success: false, error: 'Donne un nom à la chaîne.' });
+  let host = '';
+  try { host = new URL(url).hostname.replace(/^www\./, ''); } catch { return res.json({ success: false, error: "L'URL n'est pas valide." }); }
+  if (!URL_PLATEFORMES[plateforme].some(d => host === d || host.endsWith(`.${d}`))) {
+    return res.json({ success: false, error: `Cette URL ne correspond pas à ${plateforme}.` });
+  }
+  if (chaines.find(x => x.id !== id && x.url === url)) return res.json({ success: false, error: 'Cette chaîne est déjà enregistrée.' });
+  // Si le lien ou la plateforme change, on repart de zéro côté surveillance (sans annoncer l'ancien contenu)
+  if (url !== c.url || plateforme !== c.plateforme) delete c.etat;
+  Object.assign(c, {
+    plateforme, nom, url,
+    description: String(b.description ?? c.description ?? '').slice(0, 200),
+    salonAnnonceId: isId(String(b.salonAnnonceId)) ? String(b.salonAnnonceId) : '',
+    roleMentionId: isId(String(b.roleMentionId)) ? String(b.roleMentionId) : '',
+  });
+  saveChaines(req.session.guildId, chaines);
+  res.json({ success: true, chaines });
+});
+
 app.delete('/api/chaines/:id', requireAuth, requireGuild, (req, res) => {
   const id = parseInt(req.params.id, 10);
   const chaines = getChaines(req.session.guildId).filter(c => c.id !== id);
