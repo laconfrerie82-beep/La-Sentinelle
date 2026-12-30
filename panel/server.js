@@ -6,6 +6,8 @@ const fs = require('fs');
 const path = require('path');
 const { DEFAULT_EMBEDS } = require('../embedConfig');
 const { getChaines, saveChaines, getNextId } = require('../chainesUtils');
+const holder = require('../clientHolder');
+const tagsMod = require('../tags');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -40,6 +42,7 @@ const DEFAULT_CONFIG = {
   bienvenue: { actif: false, salonId: '', message: 'Bienvenue sur le serveur {user} ! Tu es notre {count}ème membre.', mention: true, embed: true, mp: false },
   reglement: { salonId: '', messageId: '', roleAcceptationId: '', emoji: '✅', titre: 'Règlement du serveur', contenu: '' },
   automod: { actif: false, supprimerAuto: true, avertirMembre: true, salonLogsId: '', motsInterdits: [] },
+  tags: { actif: false, format: '[{tag}] {pseudo}', regles: [], reappliquer: true, anciens: [] },
   niveaux: { actif: false, xpParMessage: 15, xpParMinuteVocal: 8, cooldownMessages: 60, salonAnnonceId: '', recompenses: [] },
 };
 
@@ -419,6 +422,162 @@ app.post('/api/embeds/publier', requireAuth, requireGuild, async (req, res) => {
     res.status(400).json({ success: false, error: friendlyError(err) });
   }
 });
+
+// ── API : rôles & tags ───────────────────────────────────────
+const PERMS = {
+  voirSalons: 1n << 10n, envoyerMessages: 1n << 11n, integrerLiens: 1n << 14n, joindreFichiers: 1n << 15n,
+  reactions: 1n << 6n, emojisExternes: 1n << 18n, historique: 1n << 16n, invitations: 1n << 0n,
+  changerPseudo: 1n << 26n, connecter: 1n << 20n, parler: 1n << 21n, video: 1n << 9n,
+  gererMessages: 1n << 13n, mentionnerTous: 1n << 17n, gererPseudos: 1n << 27n,
+  exclure: 1n << 40n, expulser: 1n << 1n, bannir: 1n << 2n,
+};
+const PERMS_ALL = Object.values(PERMS).reduce((a, b) => a | b, 0n);
+
+function roleError(err) {
+  const c = err.response?.data?.code;
+  if (c === 50013) return "Le bot n'a pas la permission « Gérer les rôles », ou son rôle est placé sous celui que tu modifies. Monte le rôle du bot dans Paramètres du serveur > Rôles.";
+  if (c === 50035 && JSON.stringify(err.response?.data?.errors || {}).includes('icon')) return "Discord refuse l'icône : il faut un serveur boosté niveau 2, et une image PNG/JPEG de moins de 256 Ko.";
+  if (c === 30005) return 'Ce serveur a atteint la limite de 250 rôles.';
+  if (c === 10011) return 'Rôle introuvable.';
+  return err.response?.data?.message || err.message;
+}
+
+async function botTopPosition(guildId) {
+  const m = await axios.get(`${API}/guilds/${guildId}/members/${DISCORD_CLIENT_ID}`, bot());
+  const roles = await axios.get(`${API}/guilds/${guildId}/roles`, bot());
+  const mine = roles.data.filter(r => m.data.roles.includes(r.id));
+  return { roles: roles.data, top: mine.reduce((a, r) => Math.max(a, r.position), 0) };
+}
+
+function permsFromBody(obj, base = 0n) {
+  let p = base & ~PERMS_ALL;           // on garde ce que le panel ne gère pas
+  for (const [k, bit] of Object.entries(PERMS)) if (bool(obj?.[k])) p |= bit;
+  return p;
+}
+function cleanRoleBody(b) {
+  const name = String(b.name || '').trim().slice(0, 100);
+  let color = parseInt(String(b.color || '').replace('#', ''), 16);
+  if (!Number.isFinite(color) || color < 0 || color > 0xFFFFFF) color = 0;
+  const out = { name, color };
+  if (b.iconRemove === true) out.icon = null;
+  else if (typeof b.icon === 'string' && b.icon) {
+    const m = /^data:image\/(png|jpeg|gif);base64,([A-Za-z0-9+/=]+)$/.exec(b.icon);
+    if (!m || Buffer.from(m[2], 'base64').length > 256 * 1024) out.iconError = true;
+    else out.icon = b.icon;
+  }
+  return out;
+}
+
+app.get('/api/roles', requireAuth, requireGuild, async (req, res) => {
+  try {
+    const guildId = req.session.guildId;
+    const { roles, top } = await botTopPosition(guildId);
+    res.json({
+      success: true,
+      roles: roles.filter(r => r.id !== guildId).sort((a, b) => b.position - a.position).map(r => {
+        const p = BigInt(r.permissions || '0');
+        const permissions = {};
+        for (const [k, bit] of Object.entries(PERMS)) permissions[k] = (p & bit) === bit;
+        return { id: r.id, name: r.name, color: r.color, hoist: !!r.hoist, mentionable: !!r.mentionable,
+          managed: !!r.managed, editable: !r.managed && r.position < top, permissions };
+      }),
+    });
+  } catch (err) { res.status(400).json({ success: false, error: roleError(err) }); }
+});
+
+app.post('/api/roles', requireAuth, requireGuild, async (req, res) => {
+  const b = req.body || {};
+  const { name, color, icon, iconError } = cleanRoleBody(b);
+  if (!name) return res.json({ success: false, error: 'Donne un nom au rôle.' });
+  if (iconError) return res.json({ success: false, error: 'Icône invalide (PNG, JPEG ou GIF, 256 Ko maximum).' });
+  try {
+    const r = await axios.post(`${API}/guilds/${req.session.guildId}/roles`, {
+      name, color, hoist: bool(b.hoist), mentionable: bool(b.mentionable),
+      permissions: permsFromBody(b.permissions).toString(),
+      ...(icon ? { icon } : {}),
+    }, { headers: { ...bot().headers, 'X-Audit-Log-Reason': encodeURIComponent(`Panel : ${req.session.user.username}`) } });
+    res.json({ success: true, id: r.data.id });
+  } catch (err) { res.status(400).json({ success: false, error: roleError(err) }); }
+});
+
+app.patch('/api/roles/:id', requireAuth, requireGuild, async (req, res) => {
+  const guildId = req.session.guildId;
+  const id = req.params.id;
+  if (!isId(id)) return res.json({ success: false, error: 'Rôle invalide.' });
+  const b = req.body || {};
+  const { name, color, icon, iconError } = cleanRoleBody(b);
+  if (!name) return res.json({ success: false, error: 'Donne un nom au rôle.' });
+  if (iconError) return res.json({ success: false, error: 'Icône invalide (PNG, JPEG ou GIF, 256 Ko maximum).' });
+  try {
+    const { roles, top } = await botTopPosition(guildId);
+    const role = roles.find(r => r.id === id);
+    if (!role || id === guildId) return res.json({ success: false, error: 'Rôle introuvable.' });
+    if (role.managed || role.position >= top) return res.json({ success: false, error: 'Ce rôle est au-dessus (ou égal) à celui du bot, ou géré par une intégration : impossible de le modifier.' });
+    await axios.patch(`${API}/guilds/${guildId}/roles/${id}`, {
+      name, color, hoist: bool(b.hoist), mentionable: bool(b.mentionable),
+      permissions: permsFromBody(b.permissions, BigInt(role.permissions || '0')).toString(),
+      ...(icon !== undefined ? { icon } : {}),
+    }, { headers: { ...bot().headers, 'X-Audit-Log-Reason': encodeURIComponent(`Panel : ${req.session.user.username}`) } });
+    res.json({ success: true });
+  } catch (err) { res.status(400).json({ success: false, error: roleError(err) }); }
+});
+
+app.delete('/api/roles/:id', requireAuth, requireGuild, async (req, res) => {
+  const guildId = req.session.guildId;
+  const id = req.params.id;
+  if (!isId(id)) return res.json({ success: false, error: 'Rôle invalide.' });
+  try {
+    const { roles, top } = await botTopPosition(guildId);
+    const role = roles.find(r => r.id === id);
+    if (!role || id === guildId) return res.json({ success: false, error: 'Rôle introuvable.' });
+    if (role.managed || role.position >= top) return res.json({ success: false, error: 'Ce rôle est au-dessus (ou égal) à celui du bot, ou géré par une intégration : impossible de le supprimer.' });
+    await axios.delete(`${API}/guilds/${guildId}/roles/${id}`, { headers: { ...bot().headers, 'X-Audit-Log-Reason': encodeURIComponent(`Panel : ${req.session.user.username}`) } });
+    res.json({ success: true });
+  } catch (err) { res.status(400).json({ success: false, error: roleError(err) }); }
+});
+
+app.post('/api/config/tags', requireAuth, requireGuild, (req, res) => {
+  const b = req.body || {};
+  const format = String(b.format || '').trim();
+  if (format.split('{pseudo}').length !== 2) return res.json({ success: false, error: 'Le format doit contenir {pseudo} exactement une fois.' });
+  if (format.split('{tag}').length > 2) return res.json({ success: false, error: 'Le format ne peut contenir {tag} qu\'une seule fois.' });
+  if (format.length > 40) return res.json({ success: false, error: 'Format trop long.' });
+  const regles = [];
+  const vus = new Set();
+  for (const r of Array.isArray(b.regles) ? b.regles.slice(0, 25) : []) {
+    const roleId = r && r.roleId === 'everyone' ? 'everyone' : String(r?.roleId || '');
+    const tag = String(r?.tag || '').replace(/[\r\n]/g, '').trim();
+    if (!tag) continue;
+    if (tag.length > 12) return res.json({ success: false, error: `Le tag « ${tag.slice(0, 12)}… » dépasse 12 caractères.` });
+    if (roleId !== 'everyone' && !isId(roleId)) continue;
+    if (vus.has(roleId)) continue;
+    vus.add(roleId);
+    regles.push({ roleId, tag });
+  }
+  for (const r of regles) {
+    const m = tagsMod.morceaux(format, r.tag);
+    if (m.pre.length + m.suf.length > 20) return res.json({ success: false, error: 'Format trop long : il ne resterait pas assez de place pour le pseudo.' });
+  }
+  const config = getConfig(req.session.guildId);
+  const prev = config.tags || {};
+  const anciens = Array.isArray(prev.anciens) ? prev.anciens.slice() : [];
+  const note = (f, t) => { if (f && t && !anciens.find(a => a.format === f && a.tag === t)) anciens.push({ format: f, tag: t }); };
+  for (const r of Array.isArray(prev.regles) ? prev.regles : []) note(prev.format, r.tag);
+  for (const r of regles) note(format, r.tag);
+  config.tags = { actif: bool(b.actif), format, regles, reappliquer: bool(b.reappliquer), anciens: anciens.slice(-60) };
+  saveConfig(req.session.guildId, config);
+  res.json({ success: true, tags: config.tags });
+});
+
+app.post('/api/tags/appliquer', requireAuth, requireGuild, async (req, res) => {
+  const mode = req.body?.mode === 'retirer' ? 'retirer' : 'appliquer';
+  const guild = holder.client?.guilds.cache.get(req.session.guildId);
+  if (!guild) return res.json({ success: false, error: 'Bot indisponible, réessaie dans un instant.' });
+  const r = await tagsMod.lancer(guild, mode);
+  res.json(r.ok ? { success: true } : { success: false, error: r.error });
+});
+
+app.get('/api/tags/statut', requireAuth, requireGuild, (req, res) => res.json(tagsMod.statut(req.session.guildId)));
 
 // ── API : chaînes ────────────────────────────────────────────
 const URL_PLATEFORMES = { youtube: ['youtube.com', 'youtu.be'], twitch: ['twitch.tv'], tiktok: ['tiktok.com'] };
