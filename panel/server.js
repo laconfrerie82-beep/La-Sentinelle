@@ -479,7 +479,7 @@ app.get('/api/roles', requireAuth, requireGuild, async (req, res) => {
         const permissions = {};
         for (const [k, bit] of Object.entries(PERMS)) permissions[k] = (p & bit) === bit;
         return { id: r.id, name: r.name, color: r.color, hoist: !!r.hoist, mentionable: !!r.mentionable,
-          managed: !!r.managed, editable: !r.managed && r.position < top, permissions };
+          managed: !!r.managed, editable: !r.managed, permissions };
       }),
     });
   } catch (err) { res.status(400).json({ success: false, error: roleError(err) }); }
@@ -512,7 +512,7 @@ app.patch('/api/roles/:id', requireAuth, requireGuild, async (req, res) => {
     const { roles, top } = await botTopPosition(guildId);
     const role = roles.find(r => r.id === id);
     if (!role || id === guildId) return res.json({ success: false, error: 'Rôle introuvable.' });
-    if (role.managed || role.position >= top) return res.json({ success: false, error: 'Ce rôle est au-dessus (ou égal) à celui du bot, ou géré par une intégration : impossible de le modifier.' });
+    if (role.managed) return res.json({ success: false, error: 'Ce rôle est géré par une intégration : impossible de le modifier.' });
     await axios.patch(`${API}/guilds/${guildId}/roles/${id}`, {
       name, color, hoist: bool(b.hoist), mentionable: bool(b.mentionable),
       permissions: permsFromBody(b.permissions, BigInt(role.permissions || '0')).toString(),
@@ -530,7 +530,7 @@ app.delete('/api/roles/:id', requireAuth, requireGuild, async (req, res) => {
     const { roles, top } = await botTopPosition(guildId);
     const role = roles.find(r => r.id === id);
     if (!role || id === guildId) return res.json({ success: false, error: 'Rôle introuvable.' });
-    if (role.managed || role.position >= top) return res.json({ success: false, error: 'Ce rôle est au-dessus (ou égal) à celui du bot, ou géré par une intégration : impossible de le supprimer.' });
+    if (role.managed) return res.json({ success: false, error: 'Ce rôle est géré par une intégration : impossible de le supprimer.' });
     await axios.delete(`${API}/guilds/${guildId}/roles/${id}`, { headers: { ...bot().headers, 'X-Audit-Log-Reason': encodeURIComponent(`Panel : ${req.session.user.username}`) } });
     res.json({ success: true });
   } catch (err) { res.status(400).json({ success: false, error: roleError(err) }); }
