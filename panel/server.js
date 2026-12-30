@@ -583,7 +583,8 @@ app.get('/api/tags/statut', requireAuth, requireGuild, (req, res) => res.json(ta
 // ── API : structure du serveur (ajout uniquement) ────────────
 const TYPES_SALON = { texte: 0, vocal: 2, annonce: 5, forum: 15 };
 const TYPE_NOM = { 0: 'texte', 2: 'vocal', 5: 'annonce', 15: 'forum' };
-const normNom = (s) => String(s || '').toLowerCase().trim().replace(/\s+/g, '-').replace(/-+/g, '-').slice(0, 100);
+const normNom = (s) => String(s || '').toLowerCase().trim().replace(/\s+/g, '-')
+  .replace(/[^\p{L}\p{N}\p{M}_\-\p{Extended_Pictographic}\u200d\ufe0f]/gu, '').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 100);
 const sleep2 = (ms) => new Promise(r => setTimeout(r, ms));
 
 function cleanStructure(b) {
@@ -642,36 +643,140 @@ async function creer(guildId, body, raison) {
   }
 }
 
+// Compare le plan à l'existant : ce qu'il faut créer, déplacer, supprimer
+async function analyser(guildId, plan, cfg) {
+  const exist = (await axios.get(`${API}/guilds/${guildId}/channels`, bot())).data;
+  let guildInfo = {};
+  try { guildInfo = (await axios.get(`${API}/guilds/${guildId}`, bot())).data || {}; } catch { /* facultatif */ }
+  const proteges = new Map(); // id -> raison
+  const prot = (id, raison) => { if (isId(String(id))) proteges.set(String(id), raison); };
+  prot(cfg.bienvenue?.salonId, 'salon de bienvenue'); prot(cfg.reglement?.salonId, 'salon du règlement');
+  prot(cfg.automod?.salonLogsId, 'logs de l\'auto-modération'); prot(cfg.niveaux?.salonAnnonceId, 'annonces de niveau');
+  try { for (const c of getChaines(guildId)) prot(c.salonAnnonceId, 'annonces de chaîne'); } catch { /* aucun */ }
+  for (const k of ['rules_channel_id', 'public_updates_channel_id', 'system_channel_id', 'afk_channel_id', 'safety_alerts_channel_id']) prot(guildInfo[k], 'salon système de Discord');
+
+  const reclame = new Set(), deplacer = [], cree = [];
+  const catIds = new Map(); // index plan -> id existant
+  plan.categories.forEach((cat, i) => {
+    const c = exist.find(x => x.type === 4 && normNom(x.name) === normNom(cat.nom));
+    if (c) { catIds.set(i, c.id); reclame.add(c.id); }
+  });
+  // 1) salons déjà au bon endroit
+  const manquants = [];
+  plan.categories.forEach((cat, i) => cat.salons.forEach(s => {
+    const catId = catIds.get(i);
+    const m = catId && exist.find(x => x.parent_id === catId && !reclame.has(x.id) && normNom(x.name) === normNom(s.nom));
+    if (m) reclame.add(m.id); else manquants.push({ i, s });
+  }));
+  // 2) salons existants ailleurs : on les déplace (messages conservés)
+  for (const { i, s } of manquants) {
+    const m = exist.find(x => TYPE_NOM[x.type] && x.type !== 4 && !reclame.has(x.id) && TYPES_SALON[s.type] === x.type && normNom(x.name) === normNom(s.nom));
+    if (m) { reclame.add(m.id); deplacer.push({ id: m.id, nom: m.name, i, s }); } else cree.push({ i, s });
+  }
+  const salonsSup = [], gardes = [];
+  for (const c of exist) {
+    if (c.type === 4 || reclame.has(c.id)) continue;
+    if (!TYPE_NOM[c.type]) { gardes.push({ nom: c.name, raison: 'type non géré (stage, etc.)' }); continue; }
+    if (proteges.has(c.id)) { gardes.push({ nom: c.name, raison: proteges.get(c.id) }); continue; }
+    salonsSup.push(c);
+  }
+  const supIds = new Set(salonsSup.map(c => c.id)), partent = new Set(deplacer.map(d => d.id));
+  const catsSup = [];
+  for (const c of exist) {
+    if (c.type !== 4 || reclame.has(c.id)) continue;
+    const reste = exist.filter(x => x.parent_id === c.id && !supIds.has(x.id) && !partent.has(x.id));
+    if (reste.length) gardes.push({ nom: c.name, raison: 'catégorie contenant des salons conservés' });
+    else catsSup.push(c);
+  }
+  return { exist, catIds, cree, deplacer, salonsSup, catsSup, gardes };
+}
+
+app.post('/api/structure/apercu', requireAuth, requireGuild, async (req, res) => {
+  const guildId = req.session.guildId;
+  const config = getConfig(guildId);
+  const plan = config.structure || { categories: [] };
+  if (!plan.categories.length) return res.json({ success: false, error: 'Le plan est vide : ajoute des catégories et sauvegarde.' });
+  try {
+    const a = await analyser(guildId, plan, config);
+    res.json({ success: true, apercu: {
+      aCreer: a.cree.map(x => x.s.nom), aDeplacer: a.deplacer.map(x => x.nom),
+      aSupprimer: [...a.salonsSup.map(c => `${TYPE_NOM[c.type] === 'vocal' ? '🔊' : '#'} ${c.name}`), ...a.catsSup.map(c => `📁 ${c.name}`)],
+      proteges: a.gardes,
+    } });
+  } catch (err) { res.status(400).json({ success: false, error: err.response?.data?.message || err.message }); }
+});
+
 app.post('/api/structure/appliquer', requireAuth, requireGuild, async (req, res) => {
   const guildId = req.session.guildId;
-  const plan = getConfig(guildId).structure || { categories: [] };
+  const config = getConfig(guildId);
+  const plan = config.structure || { categories: [] };
   if (!plan.categories.length) return res.json({ success: false, error: 'Le plan est vide : ajoute des catégories et sauvegarde.' });
+  const nettoyer = req.body?.supprimer === true;
+  if (nettoyer && req.body?.confirmation !== 'SUPPRIMER') return res.json({ success: false, error: 'Confirmation manquante : tape SUPPRIMER pour valider la suppression.' });
   const raison = `Panel : ${req.session.user.username}`;
-  const rapport = { crees: [], existants: 0, erreurs: [] };
+  const h = { headers: { ...bot().headers, 'X-Audit-Log-Reason': encodeURIComponent(raison) } };
+  const rapport = { crees: [], deplaces: [], supprimes: [], existants: 0, erreurs: [] };
   try {
-    const exist = (await axios.get(`${API}/guilds/${guildId}/channels`, bot())).data;
+    const a = await analyser(guildId, plan, config);
+    const exist = a.exist;
     if (exist.length + plan.categories.length > 480) return res.json({ success: false, error: 'Trop de salons : proche de la limite de 500 de Discord.' });
-    for (const cat of plan.categories) {
+    const catId = new Map(a.catIds);
+    const aCreer = new Set(a.cree.map(x => x.s));
+    if (!nettoyer) a.deplacer.forEach(d => aCreer.add(d.s)); // mode ajout : jamais de déplacement, on crée
+    for (let i = 0; i < plan.categories.length; i++) {
+      const cat = plan.categories[i];
       try {
-        let c = exist.find(x => x.type === 4 && normNom(x.name) === normNom(cat.nom));
-        if (c) rapport.existants++;
+        if (catId.has(i)) rapport.existants++;
         else {
           const perms = cat.reserveRoleId ? [
             { id: guildId, type: 0, deny: '1024' },
             { id: cat.reserveRoleId, type: 0, allow: '1024' },
             { id: DISCORD_CLIENT_ID, type: 1, allow: String(1024 | 2048 | 1048576) },
           ] : undefined;
-          c = await creer(guildId, { name: cat.nom, type: 4, ...(perms ? { permission_overwrites: perms } : {}) }, raison);
-          exist.push(c); rapport.crees.push(`📁 ${cat.nom}`); await sleep2(350);
+          const c = await creer(guildId, { name: cat.nom, type: 4, ...(perms ? { permission_overwrites: perms } : {}) }, raison);
+          catId.set(i, c.id); exist.push(c); rapport.crees.push(`📁 ${cat.nom}`); await sleep2(350);
         }
         for (const s of cat.salons) {
           try {
-            if (exist.find(x => x.parent_id === c.id && normNom(x.name) === normNom(s.nom))) { rapport.existants++; continue; }
-            const n = await creer(guildId, { name: s.nom, type: TYPES_SALON[s.type], parent_id: c.id }, raison);
+            if (!aCreer.has(s)) {
+              const d = nettoyer && a.deplacer.find(x => x.s === s);
+              if (d) {
+                await axios.patch(`${API}/channels/${d.id}`, { parent_id: catId.get(i) }, h);
+                rapport.deplaces.push(`${s.nom} → ${cat.nom}`); await sleep2(350);
+              } else rapport.existants++;
+              continue;
+            }
+            const n = await creer(guildId, { name: s.nom, type: TYPES_SALON[s.type], parent_id: catId.get(i) }, raison);
             exist.push(n); rapport.crees.push(`${s.type === 'vocal' ? '🔊' : '#'} ${s.nom}`); await sleep2(350);
           } catch (err) { rapport.erreurs.push(`${s.nom} : ${err.response?.data?.message || err.message}`); }
         }
       } catch (err) { rapport.erreurs.push(`${cat.nom} : ${err.response?.data?.message || err.message}`); }
+    }
+    if (nettoyer) {
+      for (const c of [...a.salonsSup, ...a.catsSup]) {
+        try {
+          await axios.delete(`${API}/channels/${c.id}`, h);
+          rapport.supprimes.push(`${c.type === 4 ? '📁' : (TYPE_NOM[c.type] === 'vocal' ? '🔊' : '#')} ${c.name}`); await sleep2(350);
+        } catch (err) { rapport.erreurs.push(`suppression de ${c.name} : ${err.response?.data?.message || err.message}`); }
+      }
+      rapport.proteges = a.gardes;
+      try { // remet l'ordre du plan
+        const now = (await axios.get(`${API}/guilds/${guildId}/channels`, bot())).data;
+        const ids = []; 
+        plan.categories.forEach((cat, i) => {
+          const c = now.find(x => x.type === 4 && normNom(x.name) === normNom(cat.nom));
+          if (c) ids.push({ cat: c, salons: cat.salons.map(s => now.find(x => x.parent_id === c.id && normNom(x.name) === normNom(s.nom))).filter(Boolean) });
+        });
+        const cibles = new Set(ids.map(x => x.cat.id));
+        const autres = now.filter(x => x.type === 4 && !cibles.has(x.id)).sort((p, q) => p.position - q.position);
+        const ordre = ids.map(x => x.cat).concat(autres);
+        await axios.patch(`${API}/guilds/${guildId}/channels`, ordre.map((c, k) => ({ id: c.id, position: k })), h);
+        for (const x of ids) {
+          if (x.salons.length) await axios.patch(`${API}/guilds/${guildId}/channels`, x.salons.map((c, k) => ({ id: c.id, position: k, parent_id: x.cat.id })), h);
+          await sleep2(300);
+        }
+        rapport.ordre = true;
+      } catch (err) { rapport.erreurs.push(`ordre : ${err.response?.data?.message || err.message}`); }
     }
     res.json({ success: true, rapport });
   } catch (err) { res.status(400).json({ success: false, error: err.response?.data?.code === 50013 ? 'Le bot n\'a pas la permission « Gérer les salons ».' : (err.response?.data?.message || err.message) }); }
