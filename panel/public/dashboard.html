@@ -1006,7 +1006,7 @@ function renderRoleList() {
   $('rl-liste').innerHTML = ROLELIST.length ? ROLELIST.map(r => `
     <div class="item"><span class="dot" style="background:${colorCss(r.color)}"></span>
       <div class="grow"><span class="nm" style="color:${colorCss(r.color)}">${esc(r.name)}</span>
-      <div class="ur">${r.hoist ? 'affiché séparément' : 'non séparé'}${r.managed ? ' · géré par une intégration' : (r.editable ? '' : ' · au-dessus du bot (non modifiable)')}</div></div>
+      <div class="ur">${r.hoist ? 'affiché séparément' : 'non séparé'}${r.managed ? ' · géré par une intégration' : ''}</div></div>
       ${r.editable ? `<button class="btn btn-secondary btn-sm" onclick="editRole('${r.id}')">✏️</button><button class="btn btn-danger btn-sm" onclick="delRole('${r.id}')">🗑️</button>` : ''}
     </div>`).join('') : '<div class="empty">Aucun rôle.</div>';
   renderRolesPreview();
