@@ -583,7 +583,8 @@ app.get('/api/tags/statut', requireAuth, requireGuild, (req, res) => res.json(ta
 // ── API : structure du serveur (ajout uniquement) ────────────
 const TYPES_SALON = { texte: 0, vocal: 2, annonce: 5, forum: 15 };
 const TYPE_NOM = { 0: 'texte', 2: 'vocal', 5: 'annonce', 15: 'forum' };
-const normNom = (s) => String(s || '').toLowerCase().trim().replace(/\s+/g, '-').replace(/-+/g, '-').slice(0, 100);
+const normNom = (s) => String(s || '').toLowerCase().trim().replace(/\s+/g, '-')
+  .replace(/[^\p{L}\p{N}\p{M}_\-\p{Extended_Pictographic}\u200d\ufe0f]/gu, '').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 100);
 const sleep2 = (ms) => new Promise(r => setTimeout(r, ms));
 
 function cleanStructure(b) {
@@ -759,6 +760,23 @@ app.post('/api/structure/appliquer', requireAuth, requireGuild, async (req, res)
         } catch (err) { rapport.erreurs.push(`suppression de ${c.name} : ${err.response?.data?.message || err.message}`); }
       }
       rapport.proteges = a.gardes;
+      try { // remet l'ordre du plan
+        const now = (await axios.get(`${API}/guilds/${guildId}/channels`, bot())).data;
+        const ids = []; 
+        plan.categories.forEach((cat, i) => {
+          const c = now.find(x => x.type === 4 && normNom(x.name) === normNom(cat.nom));
+          if (c) ids.push({ cat: c, salons: cat.salons.map(s => now.find(x => x.parent_id === c.id && normNom(x.name) === normNom(s.nom))).filter(Boolean) });
+        });
+        const cibles = new Set(ids.map(x => x.cat.id));
+        const autres = now.filter(x => x.type === 4 && !cibles.has(x.id)).sort((p, q) => p.position - q.position);
+        const ordre = ids.map(x => x.cat).concat(autres);
+        await axios.patch(`${API}/guilds/${guildId}/channels`, ordre.map((c, k) => ({ id: c.id, position: k })), h);
+        for (const x of ids) {
+          if (x.salons.length) await axios.patch(`${API}/guilds/${guildId}/channels`, x.salons.map((c, k) => ({ id: c.id, position: k, parent_id: x.cat.id })), h);
+          await sleep2(300);
+        }
+        rapport.ordre = true;
+      } catch (err) { rapport.erreurs.push(`ordre : ${err.response?.data?.message || err.message}`); }
     }
     res.json({ success: true, rapport });
   } catch (err) { res.status(400).json({ success: false, error: err.response?.data?.code === 50013 ? 'Le bot n\'a pas la permission « Gérer les salons ».' : (err.response?.data?.message || err.message) }); }
