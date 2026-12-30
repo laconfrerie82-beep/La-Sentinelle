@@ -20,6 +20,7 @@ const client = new Client({
   partials: [Partials.Message, Partials.Channel, Partials.Reaction],
 });
 
+require('./clientHolder').client = client;
 client.commands = new Collection();
 
 const commandsPath = path.join(__dirname, 'commands');
