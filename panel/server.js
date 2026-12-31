@@ -39,8 +39,8 @@ app.use(express.static(path.join(__dirname, 'public'), {
 
 // ── Données ──────────────────────────────────────────────────
 const DEFAULT_CONFIG = {
-  bienvenue: { actif: false, salonId: '', message: 'Bienvenue sur le serveur {user} ! Tu es notre {count}ème membre.', mention: true, embed: true, mp: false },
-  reglement: { salonId: '', messageId: '', roleAcceptationId: '', emoji: '✅', titre: 'Règlement du serveur', contenu: '' },
+  bienvenue: { actif: false, salonId: '', message: 'Bienvenue sur le serveur {user} ! Tu es notre {count}ème membre.', mention: true, embed: true, mp: false, moment: 'arrivee' },
+  reglement: { salonId: '', messageId: '', roleAcceptationId: '', emoji: '✅', titre: 'Règlement du serveur', contenu: '', mode: 'reaction', roleNonValideId: '', motCle: '', lectureMinSecondes: 15 },
   automod: { actif: false, supprimerAuto: true, avertirMembre: true, salonLogsId: '', motsInterdits: [] },
   structure: { categories: [] },
   tags: { actif: false, format: '[{tag}] {pseudo}', regles: [], reappliquer: true, anciens: [] },
@@ -209,6 +209,7 @@ app.post('/api/config/bienvenue', requireAuth, requireGuild, (req, res) => {
   if (b.mention !== undefined) t.mention = bool(b.mention);
   if (b.embed !== undefined) t.embed = bool(b.embed);
   if (b.mp !== undefined) t.mp = bool(b.mp);
+  if (['arrivee', 'validation'].includes(b.moment)) t.moment = b.moment;
   saveConfig(req.session.guildId, config);
   res.json({ success: true });
 });
@@ -220,6 +221,11 @@ app.post('/api/config/reglement', requireAuth, requireGuild, (req, res) => {
   if (b.contenu !== undefined) t.contenu = String(b.contenu).slice(0, 4000);
   if (b.roleAcceptationId !== undefined) t.roleAcceptationId = String(b.roleAcceptationId);
   if (b.emoji !== undefined && String(b.emoji).trim()) t.emoji = String(b.emoji).trim().slice(0, 16);
+  if (['reaction', 'bouton'].includes(b.mode)) t.mode = b.mode;
+  if (b.roleNonValideId !== undefined) t.roleNonValideId = isId(String(b.roleNonValideId)) ? String(b.roleNonValideId) : '';
+  if (b.motCle !== undefined) t.motCle = String(b.motCle).trim().slice(0, 60);
+  if (b.lectureMinSecondes !== undefined) t.lectureMinSecondes = Math.min(Math.max(parseInt(b.lectureMinSecondes, 10) || 0, 0), 120);
+  if (t.roleNonValideId && t.roleNonValideId === t.roleAcceptationId) return res.json({ success: false, error: 'Le rôle « non validé » doit être différent du rôle de validation.' });
   saveConfig(req.session.guildId, config);
   res.json({ success: true });
 });
@@ -371,7 +377,16 @@ app.post('/api/embeds/publier', requireAuth, requireGuild, async (req, res) => {
     if (mod === 'reglement') {
       vars = { ...vars, titre: config.reglement.titre, contenu: config.reglement.contenu, emoji: config.reglement.emoji };
     }
-    const embed = toDiscordEmbed(getEmbeds(guildId)[mod], vars);
+    const parBouton = mod === 'reglement' && config.reglement.mode === 'bouton';
+    let embedCfg = getEmbeds(guildId)[mod];
+    if (parBouton) { // le texte complet s'affiche dans la fenêtre de lecture : le message public n'est qu'une invitation
+      embedCfg = { ...embedCfg };
+      if (String(embedCfg.description || '').trim() === '{contenu}') {
+        embedCfg.description = "Pour accéder au serveur, clique sur le bouton ci-dessous.\nLe règlement s'affichera **page par page**, uniquement pour toi : lis-le en entier, puis accepte-le pour recevoir ton rôle.";
+      }
+      if (/R[ée]agis avec/.test(embedCfg.footer || '')) embedCfg.footer = 'Clique sur le bouton pour lire et accepter';
+    }
+    const embed = toDiscordEmbed(embedCfg, vars);
     if (!embed.title && !embed.description && !embed.fields) return fail("L'embed est vide : ajoute un titre, une description ou un champ.");
 
     const body = { embeds: [embed] };
@@ -388,11 +403,17 @@ app.post('/api/embeds/publier', requireAuth, requireGuild, async (req, res) => {
       if (links.length) body.components = [{ type: 1, components: links }];
     }
 
+    if (parBouton) {
+      if (!config.reglement.contenu || !config.reglement.contenu.trim()) return fail('Rédige le texte du règlement (il sera lu page par page) avant de publier.');
+      if (!config.reglement.roleAcceptationId) return fail('Choisis le rôle donné après acceptation, puis sauvegarde.');
+      body.components = [{ type: 1, components: [{ type: 2, style: 1, label: 'Lire et accepter le règlement', emoji: { name: '📖' }, custom_id: 'regl:lire' }] }];
+    }
+
     // Mise à jour du règlement déjà publié
     if (mod === 'reglement' && update) {
       const r = config.reglement;
       if (!r.salonId || !r.messageId) return fail('Aucun règlement publié à mettre à jour.');
-      await axios.patch(`${API}/channels/${r.salonId}/messages/${r.messageId}`, { embeds: [embed] }, bot());
+      await axios.patch(`${API}/channels/${r.salonId}/messages/${r.messageId}`, { embeds: [embed], components: parBouton ? body.components : [] }, bot());
       return res.json({ success: true, messageId: r.messageId });
     }
 
@@ -401,7 +422,7 @@ app.post('/api/embeds/publier', requireAuth, requireGuild, async (req, res) => {
     let warning;
 
     const emojis = mod === 'reglement'
-      ? [config.reglement.emoji]
+      ? (parBouton ? [] : [config.reglement.emoji])
       : (Array.isArray(reactions) ? reactions.filter(x => KEYCAPS.includes(x)).slice(0, 10) : []);
     try {
       for (const emoji of emojis) {
