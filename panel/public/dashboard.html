@@ -127,6 +127,12 @@ code{background:#1e1f22;padding:1px 4px;border-radius:3px;font-size:13px}
 .toast.success{background:#1a3a2a;color:#57f287;border:1px solid #23a55a}
 .toast.error{background:#3a1a1a;color:#f28787;border:1px solid #da3633}
 .note{background:#1e1f22;border:1px solid #3f4147;border-radius:8px;padding:10px 12px;font-size:12px;color:#b5bac1;line-height:1.5;margin-bottom:14px}
+.em-tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.em-tabs button{background:#1e1f22;border:1px solid #3f4147;color:#b5bac1;border-radius:14px;padding:4px 10px;font-size:12px;cursor:pointer}
+.em-tabs button.on{background:#5865f2;border-color:#5865f2;color:#fff}
+.em-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(38px,1fr));gap:4px;background:#1e1f22;border:1px solid #3f4147;border-radius:8px;padding:8px;max-height:170px;overflow-y:auto}
+.em-grid button{background:none;border:none;font-size:22px;line-height:1;padding:6px 0;border-radius:6px;cursor:pointer}
+.em-grid button:hover{background:#35373c}
 .dot{width:14px;height:14px;border-radius:50%;flex-shrink:0}
 .perm-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:6px}
 .perm{display:flex;align-items:center;gap:7px;font-size:13px;color:#dbdee1;background:#1e1f22;border:1px solid #3f4147;border-radius:6px;padding:6px 9px;cursor:pointer}
@@ -310,6 +316,13 @@ code{background:#1e1f22;padding:1px 4px;border-radius:3px;font-size:13px}
     <div class="panel" id="panel-roles">
       <div class="cols">
         <div class="left">
+          <div class="card">
+            <div class="card-title">😀 Emojis <span class="hint" style="margin:0">— clique pour insérer dans le champ où tu écris (nom de rôle ou tag)</span></div>
+            <div id="em-tabs" class="em-tabs"></div>
+            <div id="em-grid" class="em-grid"></div>
+            <div class="hint" id="em-cible">Insère dans : nom du rôle</div>
+            <div class="hint">Les emojis personnalisés de ton serveur ne s'affichent pas dans les pseudos ni dans les noms de rôles : seuls les emojis standards fonctionnent. Dans un tag, un emoji compte pour 2 caractères sur 12.</div>
+          </div>
           <div class="card">
             <div class="card-title">🏷️ Tags dans les pseudos</div>
             <div class="note">Le bot ajoute un tag devant (ou derrière) le pseudo, par exemple <code>[TEAM] Jirito</code>. C'est gratuit, automatique, et ça ne s'affiche que sur ce serveur. Le bot ne peut pas renommer le propriétaire du serveur ni les membres dont le rôle est au-dessus du sien.</div>
@@ -1051,6 +1064,39 @@ async function stApply(btn) {
   busy(btn, false);
 }
 
+/* ───────── Emojis (rôles & tags) ───────── */
+const EMOJIS = {
+  '🟣 Couleurs': '🔴 🟠 🟡 🟢 🔵 🟣 🟤 ⚫ ⚪ 🟥 🟧 🟨 🟩 🟦 🟪 🟫 ⬛ ⬜ 🔶 🔷 🔸 🔹 🔺 🔻 💠 🔘',
+  '💜 Cœurs': '❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💖 💝 💗 💓 💞 💕 💘 ❣️ 💔',
+  '👑 Rangs': '👑 💎 🏆 🥇 🥈 🥉 🎖️ 🏅 ⭐ 🌟 ✨ 💫 🔥 ⚡ 💥 🎯 🛡️ ⚔️ 🗡️ 🔱 🏴 🚩 🎗️',
+  '🎮 Gaming': '🎮 🕹️ 👾 🎲 🎧 🎤 🎵 🎶 🎬 🎥 📺 📹 📸 🎨 🎸 🥁 🎹 🎻 🎺 🎙️ 📡 🖥️ ⌨️ 🖱️',
+  '🛡️ Équipe': '🛡️ 🔨 ⚖️ 🔧 🛠️ ⚙️ 🔑 🔒 🔓 📢 📣 📌 ✅ ☑️ ❌ ⚠️ 🚫 👮 🧑‍💻 🧑‍🎨 📝 📋 📅 🔔',
+  '🌙 Nature': '🌙 ☀️ 🌈 ❄️ 🌊 🍀 🌸 🌹 🌻 🌲 🔮 🐉 🐺 🦊 🦁 🐯 🐻 🦅 🐍 🦋 🐙 🦈 🐲 🦄',
+  '🚀 Divers': '🚀 👻 💀 🎃 😈 👽 🤖 🎁 🎉 🎊 💯 🆕 🧠 💡 🍕 ☕ 🍺 🎂 🏠 🌍 ➡️ ▶️ ➕ ✖️ ➖ ❗ ❓',
+};
+let EM_CIBLE = 'rl-nom', EM_TAB = Object.keys(EMOJIS)[0];
+function emRender() {
+  $('em-tabs').innerHTML = Object.keys(EMOJIS).map(k => `<button type="button" class="${k === EM_TAB ? 'on' : ''}" data-tab="${esc(k)}">${esc(k)}</button>`).join('');
+  $('em-grid').innerHTML = EMOJIS[EM_TAB].split(' ').map(e => `<button type="button" data-em="${e}">${e}</button>`).join('');
+  $('em-cible').textContent = 'Insère dans : ' + (EM_CIBLE === 'tg-tag' ? 'le tag' : 'le nom du rôle');
+}
+function emInsert(e) {
+  const el = $(EM_CIBLE); if (!el) return;
+  const a = el.selectionStart ?? el.value.length, b = el.selectionEnd ?? a;
+  el.value = el.value.slice(0, a) + e + el.value.slice(b);
+  el.focus(); const pos = a + e.length; try { el.setSelectionRange(pos, pos); } catch { /* rien */ }
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  if (EM_CIBLE === 'tg-tag' && el.value.length > 12) toast('⚠️ Ce tag dépasse 12 caractères (un emoji en compte 2).', 'error');
+}
+function bindEmojis() {
+  $('em-tabs').addEventListener('click', (ev) => { const t = ev.target.closest('[data-tab]'); if (t) { EM_TAB = t.dataset.tab; emRender(); } });
+  // mousedown : on garde le focus et la position du curseur dans le champ visé
+  $('em-grid').addEventListener('mousedown', (ev) => ev.preventDefault());
+  $('em-grid').addEventListener('click', (ev) => { const b = ev.target.closest('[data-em]'); if (b) emInsert(b.dataset.em); });
+  ['rl-nom', 'tg-tag'].forEach(id => $(id).addEventListener('focus', () => { EM_CIBLE = id; $('em-cible').textContent = 'Insère dans : ' + (id === 'tg-tag' ? 'le tag' : 'le nom du rôle'); }));
+  emRender();
+}
+
 /* ───────── Rôles & Tags ───────── */
 const PERM_LABELS = {
   voirSalons: 'Voir les salons', envoyerMessages: 'Envoyer des messages', integrerLiens: 'Intégrer des liens',
@@ -1253,7 +1299,7 @@ function applyTags() {
   fillRoleSelect(); renderRegles();
 }
 function bindRoles() {
-  renderPermGrid(); resetRoleForm(); bindIcon();
+  renderPermGrid(); resetRoleForm(); bindIcon(); bindEmojis();
   ['tg-actif', 'tg-format', 'tg-reapp', 'rl-nom', 'rl-couleur', 'rl-hoist', 'rl-mention'].forEach(id => {
     $(id).addEventListener('input', renderRolesPreview); $(id).addEventListener('change', renderRolesPreview);
   });
