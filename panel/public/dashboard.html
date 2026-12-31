@@ -166,6 +166,7 @@ code{background:#1e1f22;padding:1px 4px;border-radius:3px;font-size:13px}
     <div class="nav-item" data-panel="roles"><span class="ic">🏷️</span><span class="lb">Rôles & Tags</span></div>
     <div class="nav-item" data-panel="structure"><span class="ic">🏗️</span><span class="lb">Structure du serveur</span></div>
     <div class="nav-sec">Contenu</div>
+    <div class="nav-item" data-panel="planning"><span class="ic">📅</span><span class="lb">Planning des lives</span></div>
     <div class="nav-item" data-panel="chaines"><span class="ic">📺</span><span class="lb">Chaînes & Réseaux</span></div>
   </nav>
   <div class="logout"><a href="/auth/logout">🚪 <span>Déconnexion</span></a></div>
@@ -395,6 +396,65 @@ code{background:#1e1f22;padding:1px 4px;border-radius:3px;font-size:13px}
       </div>
     </div>
 
+    <!-- ═════════ PLANNING DES LIVES ═════════ -->
+    <div class="panel" id="panel-planning">
+      <div class="cols">
+        <div class="left">
+          <div class="card">
+            <div class="card-title">⚙️ Réglages du planning</div>
+            <div class="toggle-row"><div><div class="tl">Planning et rappels activés</div></div><label class="switch"><input type="checkbox" id="pl-actif"><span class="slider"></span></label></div>
+            <div class="row2" style="margin-top:12px">
+              <div class="form-group"><label>Salon du planning</label><select class="sel-channel" id="pl-salon" data-empty="— Choisir —"></select></div>
+              <div class="form-group"><label>Salon des rappels et annonces</label><select class="sel-channel" id="pl-salon-rappel" data-empty="— Le même salon —"></select></div>
+            </div>
+            <div class="row2">
+              <div class="form-group"><label>Rôle à mentionner</label><select class="sel-role" id="pl-role" data-empty="— Personne —"></select></div>
+              <div class="form-group"><label>Rappel avant le live (minutes)</label><input type="number" id="pl-rappel" min="5" max="720"></div>
+            </div>
+            <div class="row2">
+              <div class="form-group"><label>Fuseau horaire</label><select id="pl-fuseau"><option>Europe/Paris</option><option>Europe/Brussels</option><option>Europe/Zurich</option><option>Europe/London</option><option>America/Toronto</option><option>America/Montreal</option><option>Africa/Casablanca</option><option>Indian/Reunion</option><option>UTC</option></select></div>
+              <div class="form-group"><label>Durée affichée</label><select id="pl-jours"><option value="7">7 jours</option><option value="14">14 jours</option></select></div>
+            </div>
+            <div class="form-group"><label>Titre du planning</label><input type="text" id="pl-titre" maxlength="200"></div>
+            <div class="form-group"><label>Texte d'introduction (facultatif)</label><textarea id="pl-desc" rows="2" maxlength="1500"></textarea></div>
+            <div class="form-group"><label>Couleur</label><input type="color" id="pl-couleur" value="#8a2be2"></div>
+            <div class="actions">
+              <button class="btn btn-primary" onclick="plSaveConfig(this)">💾 Sauvegarder</button>
+              <button class="btn btn-success" onclick="plPublier(this)">📤 Publier / mettre à jour le planning</button>
+            </div>
+            <div class="hint" id="pl-publie"></div>
+            <div class="hint">Une fois publié, le message se met à jour tout seul à chaque modification. Les heures s'affichent dans le fuseau de chaque membre.</div>
+          </div>
+          <div class="card">
+            <div class="card-title" id="pl-l-titre">➕ Ajouter un live</div>
+            <input type="hidden" id="pl-l-id">
+            <div class="row2">
+              <div class="form-group"><label>Titre</label><input type="text" id="pl-l-nom" maxlength="100" placeholder="Soirée jeux avec la communauté"></div>
+              <div class="form-group"><label>Plateforme</label><select id="pl-l-pf"><option value="twitch">🟣 Twitch</option><option value="youtube">🔴 YouTube</option><option value="tiktok">⚫ TikTok</option><option value="autre">🎥 Autre</option></select></div>
+            </div>
+            <div class="form-group"><label>Lien du live</label><input type="url" id="pl-l-url" placeholder="https://www.twitch.tv/…"></div>
+            <div class="row2">
+              <div class="form-group"><label>Date et heure</label><input type="datetime-local" id="pl-l-debut"><div class="hint">Heure de ton ordinateur.</div></div>
+              <div class="form-group"><label>Durée prévue (minutes)</label><input type="number" id="pl-l-duree" min="15" max="720" value="120"></div>
+            </div>
+            <div class="form-group"><label>Répétition</label><select id="pl-l-rec"><option value="aucune">Une seule fois</option><option value="hebdo">Toutes les semaines, même jour et même heure</option></select></div>
+            <div class="form-group"><label>Description (facultatif)</label><input type="text" id="pl-l-desc" maxlength="300"></div>
+            <div class="actions"><button class="btn btn-success" id="pl-l-save" onclick="plSaveLive(this)">➕ Ajouter le live</button><button class="btn btn-secondary" id="pl-l-cancel" onclick="plResetLive()" style="display:none">Annuler</button></div>
+          </div>
+          <div class="card">
+            <div class="card-title">📆 Lives enregistrés</div>
+            <div id="pl-lives"></div>
+          </div>
+          <div class="card">
+            <div class="card-title">🔜 Prochaines dates (14 jours)</div>
+            <div class="toggle-row"><div><div class="tl">Prévenir dans le salon quand j'annule ou je reporte</div></div><label class="switch"><input type="checkbox" id="pl-annoncer" checked><span class="slider"></span></label></div>
+            <div id="pl-occ"></div>
+          </div>
+        </div>
+        <div class="preview-col" id="pl-preview"></div>
+      </div>
+    </div>
+
     <!-- ═════════ CHAINES ═════════ -->
     <div class="panel" id="panel-chaines">
       <div class="cols">
@@ -454,6 +514,7 @@ const PANELS = {
   sondage:   ['Sondages', 'Créer un vote avec réactions'],
   roles:     ['Rôles & Tags', 'Tags de pseudo et gestion des rôles'],
   structure: ['Structure du serveur', 'Catégories et salons, créés par le bot'],
+  planning:  ['Planning des lives', 'Programme, rappels et annonces de lives'],
   chaines:   ['Chaînes & Réseaux', 'YouTube, Twitch, TikTok'],
 };
 const VARS_HELP = {
@@ -1064,6 +1125,110 @@ async function stApply(btn) {
   busy(btn, false);
 }
 
+/* ───────── Planning des lives ───────── */
+let PL = { planning: {}, lives: [], occurrences: [], apercu: null };
+const PL_PF = { twitch: '🟣 Twitch', youtube: '🔴 YouTube', tiktok: '⚫ TikTok', autre: '🎥 Autre' };
+const plLocal = (iso) => { const d = new Date(iso), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+const plQuand = (ts) => new Date(ts).toLocaleString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+function plMd(s) {
+  const fmt = (t, k) => {
+    const d = new Date(t * 1000);
+    if (k === 't') return d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    if (k === 'R') { const m = Math.round((d - Date.now()) / 60000); return m >= 0 ? `dans ${m < 120 ? m + ' minutes' : Math.round(m / 60) + ' heures'}` : 'il y a un moment'; }
+    return d.toLocaleString('fr-FR', { weekday: k === 'F' ? 'long' : undefined, day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  };
+  return md(s || '').replace(/&lt;t:(\d+):([tTdDfFR])&gt;/g, (m, t, k) => `<span class="mention">${esc(fmt(+t, k))}</span>`).replace(/~~([^~\n]+)~~/g, '<s>$1</s>');
+}
+function plRenderPreview() {
+  const a = PL.apercu; if (!a) { $('pl-preview').innerHTML = ''; return; }
+  const color = '#' + (a.color || 0x8a2be2).toString(16).padStart(6, '0');
+  $('pl-preview').innerHTML = `<div class="pcard"><div class="card-title">👁️ Aperçu en direct</div>
+    <div class="embed" style="border-left-color:${color}"><div class="e-main">
+      <div class="e-title">${md(a.title || '')}</div>
+      ${a.description ? `<div class="e-desc">${plMd(a.description)}</div>` : ''}
+      <div class="e-fields">${(a.fields || []).map(f => `<div class="e-field"><div class="e-fn">${esc(f.name)}</div><div class="e-fv">${plMd(f.value)}</div></div>`).join('')}</div>
+      <div class="e-foot">${esc((a.footer || {}).text || '')}</div></div></div>
+    <div class="hint" style="margin-top:12px">Les heures s'affichent selon le fuseau de chaque membre. L'aperçu se met à jour après chaque enregistrement.</div></div>`;
+}
+function plRender() {
+  const p = PL.planning || {};
+  $('pl-actif').checked = !!p.actif; setSel('pl-salon', p.salonId); setSel('pl-salon-rappel', p.salonRappelId); setSel('pl-role', p.roleRappelId);
+  $('pl-rappel').value = p.rappelMinutes ?? 30; $('pl-fuseau').value = p.fuseau || 'Europe/Paris'; $('pl-jours').value = String(p.jours || 7);
+  $('pl-titre').value = p.titre || ''; $('pl-desc').value = p.description || ''; $('pl-couleur').value = p.couleur || '#8a2be2';
+  $('pl-publie').textContent = p.messageId ? `Planning publié dans #${chanName(p.salonMessageId)}.` : 'Planning pas encore publié.';
+  $('pl-lives').innerHTML = PL.lives.length ? PL.lives.map(l => `<div class="item"><div class="grow"><span class="nm">${esc(l.titre)}</span> <span class="ur">${esc(PL_PF[l.plateforme] || '')}</span>
+      <div class="ur">${esc(plQuand(l.debut))} · ${l.recurrence === 'hebdo' ? '🔁 chaque semaine' : 'une fois'} · ${l.dureeMin} min</div></div>
+      <button class="btn btn-secondary btn-sm" onclick="plEditLive(${l.id})">✏️</button><button class="btn btn-danger btn-sm" onclick="plDelLive(${l.id})">🗑️</button></div>`).join('')
+    : '<div class="empty">Aucun live enregistré.</div>';
+  $('pl-occ').innerHTML = PL.occurrences.length ? PL.occurrences.map((o, i) => `<div class="item" style="flex-wrap:wrap"><div class="grow">
+      <span class="nm">${esc(o.titre)}</span> ${o.statut === 'annule' ? '<span class="ur">❌ annulé</span>' : o.statut === 'reporte' ? '<span class="ur">🔁 reporté</span>' : ''}
+      <div class="ur">${esc(plQuand(o.statut === 'annule' ? o.origine : o.debut))}</div></div>
+      ${o.statut === 'prevu' ? `<button class="btn btn-secondary btn-sm" onclick="plOcc(${o.liveId},'${o.cle}','annuler')">🚫 Annuler</button>` : `<button class="btn btn-secondary btn-sm" onclick="plOcc(${o.liveId},'${o.cle}','retablir')">↩️ Rétablir</button>`}
+      <input type="datetime-local" id="pl-rep-${i}" style="width:200px"><button class="btn btn-secondary btn-sm" onclick="plReporter(${o.liveId},'${o.cle}',${i})">🔁 Reporter</button></div>`).join('')
+    : '<div class="empty">Aucun live prévu dans les 14 prochains jours.</div>';
+  plRenderPreview();
+}
+async function loadPlanning() { const r = await api('/api/planning'); if (r.success) { PL = r; plRender(); } }
+function plMaj(r) { if (!r.success) { toast('❌ ' + r.error, 'error'); return false; } PL = r; plRender(); return true; }
+async function plSaveConfig(btn) {
+  busy(btn, true);
+  try {
+    const r = await api('/api/planning/config', {
+      actif: $('pl-actif').checked, salonId: $('pl-salon').value, salonRappelId: $('pl-salon-rappel').value, roleRappelId: $('pl-role').value,
+      rappelMinutes: $('pl-rappel').value, fuseau: $('pl-fuseau').value, jours: $('pl-jours').value, titre: $('pl-titre').value, description: $('pl-desc').value, couleur: $('pl-couleur').value,
+    });
+    if (plMaj(r)) toast('✅ Réglages du planning sauvegardés');
+  } catch (e) { toast('❌ ' + e.message, 'error'); } finally { busy(btn, false); }
+}
+async function plPublier(btn) {
+  if (!$('pl-salon').value) return toast('Choisis d\'abord le salon du planning.', 'error');
+  busy(btn, true);
+  try {
+    const s = await api('/api/planning/config', { actif: $('pl-actif').checked, salonId: $('pl-salon').value, salonRappelId: $('pl-salon-rappel').value, roleRappelId: $('pl-role').value, rappelMinutes: $('pl-rappel').value, fuseau: $('pl-fuseau').value, jours: $('pl-jours').value, titre: $('pl-titre').value, description: $('pl-desc').value, couleur: $('pl-couleur').value });
+    if (!plMaj(s)) return;
+    const r = await api('/api/planning/publier', { salonId: $('pl-salon').value });
+    if (plMaj(r)) toast(r.nouveau ? '✅ Planning publié' : '✅ Planning mis à jour');
+  } catch (e) { toast('❌ ' + e.message, 'error'); } finally { busy(btn, false); }
+}
+function plResetLive() {
+  ['pl-l-id', 'pl-l-nom', 'pl-l-url', 'pl-l-debut', 'pl-l-desc'].forEach(id => { $(id).value = ''; });
+  $('pl-l-duree').value = 120; $('pl-l-pf').value = 'twitch'; $('pl-l-rec').value = 'aucune';
+  $('pl-l-titre').textContent = '➕ Ajouter un live'; $('pl-l-save').textContent = '➕ Ajouter le live'; $('pl-l-cancel').style.display = 'none';
+}
+function plEditLive(id) {
+  const l = PL.lives.find(x => x.id === id); if (!l) return;
+  $('pl-l-id').value = id; $('pl-l-nom').value = l.titre; $('pl-l-pf').value = l.plateforme; $('pl-l-url').value = l.url || '';
+  $('pl-l-debut').value = plLocal(l.debut); $('pl-l-duree').value = l.dureeMin; $('pl-l-rec').value = l.recurrence; $('pl-l-desc').value = l.description || '';
+  $('pl-l-titre').textContent = '✏️ Modifier le live'; $('pl-l-save').textContent = '💾 Enregistrer les modifications'; $('pl-l-cancel').style.display = '';
+  $('pl-l-nom').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+async function plSaveLive(btn) {
+  const d = $('pl-l-debut').value;
+  if (!d) return toast('Choisis la date et l\'heure du live.', 'error');
+  const id = $('pl-l-id').value;
+  const body = { titre: $('pl-l-nom').value, plateforme: $('pl-l-pf').value, url: $('pl-l-url').value, debut: new Date(d).toISOString(), dureeMin: $('pl-l-duree').value, recurrence: $('pl-l-rec').value, description: $('pl-l-desc').value };
+  busy(btn, true);
+  try {
+    const r = id ? await api('/api/planning/lives/' + id, body, 'PATCH') : await api('/api/planning/lives', body);
+    if (plMaj(r)) { plResetLive(); toast(id ? '✅ Live modifié' : '✅ Live ajouté'); }
+  } catch (e) { toast('❌ ' + e.message, 'error'); } finally { busy(btn, false); }
+}
+async function plDelLive(id) {
+  if (!confirm('Supprimer ce live (et toutes ses répétitions) ?')) return;
+  try { const r = await api('/api/planning/lives/' + id, undefined, 'DELETE'); if (plMaj(r)) toast('🗑️ Live supprimé'); } catch (e) { toast('❌ ' + e.message, 'error'); }
+}
+async function plOcc(liveId, cle, action, debut) {
+  try {
+    const r = await api('/api/planning/occurrence', { liveId, cle, action, debut, annoncer: $('pl-annoncer').checked });
+    if (plMaj(r)) toast(action === 'annuler' ? '🚫 Live annulé' + (r.annonce ? ' — annonce envoyée' : '') : action === 'reporter' ? '🔁 Live reporté' + (r.annonce ? ' — annonce envoyée' : '') : '↩️ Live rétabli');
+  } catch (e) { toast('❌ ' + e.message, 'error'); }
+}
+function plReporter(liveId, cle, i) {
+  const v = $('pl-rep-' + i).value;
+  if (!v) return toast('Choisis la nouvelle date et heure à côté du bouton.', 'error');
+  return plOcc(liveId, cle, 'reporter', new Date(v).toISOString());
+}
+
 /* ───────── Emojis (rôles & tags) ───────── */
 const EMOJIS = {
   '🟣 Couleurs': '🔴 🟠 🟡 🟢 🔵 🟣 🟤 ⚫ ⚪ 🟥 🟧 🟨 🟩 🟦 🟪 🟫 ⬛ ⬜ 🔶 🔷 🔸 🔹 🔺 🔻 💠 🔘',
@@ -1337,7 +1502,7 @@ async function init() {
   document.querySelectorAll('[data-editor]').forEach(bindEditor);
   applyConfig();
   STRUCT = CFG.structure || { categories: [] }; stRender();
-  bindRoles(); applyTags(); loadRoles().catch(() => {}); suivreTags();
+  bindRoles(); applyTags(); loadRoles().catch(() => {}); loadPlanning().catch(() => {}); suivreTags();
   renderChaines();
   Object.keys(EMBEDS).forEach(loadEditor);
 
