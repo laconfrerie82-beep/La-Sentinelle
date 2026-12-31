@@ -180,6 +180,7 @@ code{background:#1e1f22;padding:1px 4px;border-radius:3px;font-size:13px}
             <div class="toggle-row"><div><div class="tl">Bienvenue activée</div></div><label class="switch"><input type="checkbox" id="bv-actif"><span class="slider"></span></label></div>
             <div class="toggle-row"><div><div class="tl">Mentionner le membre</div></div><label class="switch"><input type="checkbox" id="bv-mention"><span class="slider"></span></label></div>
             <div class="toggle-row"><div><div class="tl">Afficher en embed</div><div class="td">Sinon le message est envoyé en texte simple</div></div><label class="switch"><input type="checkbox" id="bv-embed"><span class="slider"></span></label></div>
+            <div class="form-group" style="margin-top:12px"><label>Quand envoyer la bienvenue ?</label><select id="bv-moment"><option value="arrivee">👋 Dès l'arrivée du membre</option><option value="validation">✅ Après qu'il a accepté le règlement</option></select></div>
             <div class="toggle-row"><div><div class="tl">Envoyer aussi un message privé</div></div><label class="switch"><input type="checkbox" id="bv-mp"><span class="slider"></span></label></div>
             <div class="actions"><button class="btn btn-primary" onclick="saveBienvenue(this)">💾 Sauvegarder les réglages</button></div>
           </div>
@@ -202,16 +203,23 @@ code{background:#1e1f22;padding:1px 4px;border-radius:3px;font-size:13px}
             <div class="card-title">📋 Contenu du règlement</div>
             <div class="form-group"><label>Titre</label><input type="text" id="reg-titre" maxlength="200"></div>
             <div class="form-group"><label>Texte du règlement</label><textarea id="reg-contenu" rows="10"></textarea><div class="hint">Markdown Discord accepté : **gras**, *italique*, # titres. Maximum 4000 caractères.</div></div>
+            <div class="form-group"><label>Comment valider ?</label><select id="reg-mode"><option value="bouton">📖 Fenêtre de lecture + bouton « J'accepte » (recommandé)</option><option value="reaction">✅ Simple réaction sous le message</option></select>
+              <div class="hint">Avec la fenêtre de lecture, le membre clique sur « Lire et accepter », reçoit le règlement <b>page par page dans un message visible par lui seul</b> (comme un pop-up), et ne peut accepter qu'à la dernière page.</div></div>
             <div class="row2">
-              <div class="form-group"><label>Réaction d'acceptation</label><input type="text" id="reg-emoji" maxlength="16"></div>
               <div class="form-group"><label>Rôle donné après acceptation</label><select class="sel-role" id="reg-role" data-empty="— Aucun —"></select></div>
+              <div class="form-group"><label>Rôle « non validé » à l'arrivée (facultatif)</label><select class="sel-role" id="reg-nonvalide" data-empty="— Aucun —"></select><div class="hint">Donné à l'arrivée, retiré après l'acceptation. Sert à ne montrer que l'accueil et le règlement.</div></div>
             </div>
+            <div class="row2">
+              <div class="form-group"><label>Temps de lecture minimum (secondes)</label><input type="number" id="reg-lecture" min="0" max="120"><div class="hint">Avant ce délai, le bouton « J'accepte » est refusé.</div></div>
+              <div class="form-group"><label>Mot-clé caché (facultatif)</label><input type="text" id="reg-motcle" maxlength="60" placeholder="ex. : papillon"><div class="hint">Écris-le dans ton règlement (« mot de passe : papillon ») : le membre devra le retaper pour accepter.</div></div>
+            </div>
+            <div class="form-group"><label>Réaction d'acceptation (mode réaction uniquement)</label><input type="text" id="reg-emoji" maxlength="16"></div>
             <div class="actions"><button class="btn btn-primary" onclick="saveReglement(false,this)">💾 Sauvegarder le texte</button></div>
           </div>
           <div data-editor="reglement"></div>
           <div class="card">
             <div class="card-title">📤 Publier le règlement</div>
-            <div class="sub">Publie l'embed, ajoute la réaction et enregistre le message : les membres qui réagissent reçoivent le rôle.</div>
+            <div class="sub">Publie l'embed avec le bouton « Lire et accepter » (ou la réaction selon le mode choisi) et enregistre le message. Pense à <b>sauvegarder le texte</b> avant. Pour passer un règlement déjà publié au mode bouton, clique sur « Mettre à jour ».</div>
             <div class="addrow"><select class="sel-channel" id="reg-salon" data-empty="Choisir un salon…"></select><button class="btn btn-success" onclick="publier('reglement','reg-salon',this)">Publier</button></div>
             <div class="actions" id="reg-update-box" style="display:none"><button class="btn btn-secondary" onclick="majReglement(this)">🔄 Mettre à jour le règlement déjà publié</button></div>
             <div class="hint" id="reg-published"></div>
@@ -746,7 +754,7 @@ async function saveBienvenue(btn) {
   try {
     const r = await api('/api/config/bienvenue', {
       actif: $('bv-actif').checked, salonId: $('bv-salon').value, message: $('bv-message').value,
-      mention: $('bv-mention').checked, embed: $('bv-embed').checked, mp: $('bv-mp').checked,
+      mention: $('bv-mention').checked, embed: $('bv-embed').checked, mp: $('bv-mp').checked, moment: $('bv-moment').value,
     });
     r.success ? toast('✅ Réglages de bienvenue sauvegardés') : toast('❌ ' + (r.error || 'Erreur'), 'error');
   } catch (e) { toast('❌ ' + e.message, 'error'); } finally { busy(btn, false); }
@@ -759,6 +767,7 @@ async function saveReglement(silent, btn) {
     const r = await api('/api/config/reglement', {
       titre: $('reg-titre').value, contenu: $('reg-contenu').value,
       roleAcceptationId: $('reg-role').value, emoji: $('reg-emoji').value,
+      mode: $('reg-mode').value, roleNonValideId: $('reg-nonvalide').value, motCle: $('reg-motcle').value, lectureMinSecondes: $('reg-lecture').value,
     });
     if (!r.success) throw new Error(r.error || 'Erreur');
     if (!silent) toast('✅ Règlement sauvegardé');
@@ -1256,6 +1265,8 @@ function applyConfig() {
   setSel('bv-salon', b.salonId); $('bv-message').value = b.message || '';
   $('bv-actif').checked = !!b.actif; $('bv-mention').checked = !!b.mention; $('bv-embed').checked = !!b.embed; $('bv-mp').checked = !!b.mp;
   $('reg-titre').value = r.titre || ''; $('reg-contenu').value = r.contenu || ''; $('reg-emoji').value = r.emoji || '✅';
+  $('reg-mode').value = r.mode || 'reaction'; setSel('reg-nonvalide', r.roleNonValideId); $('reg-motcle').value = r.motCle || ''; $('reg-lecture').value = r.lectureMinSecondes ?? 15;
+  $('bv-moment').value = b.moment || 'arrivee';
   setSel('reg-role', r.roleAcceptationId); setSel('reg-salon', r.salonId); refreshRegInfo();
   $('niv-actif').checked = !!n.actif; $('niv-xpmsg').value = n.xpParMessage; $('niv-xpvoc').value = n.xpParMinuteVocal;
   $('niv-cd').value = n.cooldownMessages; setSel('niv-salon', n.salonAnnonceId);
