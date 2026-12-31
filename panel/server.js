@@ -8,6 +8,7 @@ const { DEFAULT_EMBEDS } = require('../embedConfig');
 const { getChaines, saveChaines, getNextId } = require('../chainesUtils');
 const holder = require('../clientHolder');
 const tagsMod = require('../tags');
+const planningMod = require('../planning');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -801,6 +802,128 @@ app.post('/api/structure/appliquer', requireAuth, requireGuild, async (req, res)
     }
     res.json({ success: true, rapport });
   } catch (err) { res.status(400).json({ success: false, error: err.response?.data?.code === 50013 ? 'Le bot n\'a pas la permission « Gérer les salons ».' : (err.response?.data?.message || err.message) }); }
+});
+
+// ── API : planning des lives ─────────────────────────────────
+const PLAN_PF = ['twitch', 'youtube', 'tiktok', 'autre'];
+function vuePlanning(guildId) {
+  const d = planningMod.get(guildId);
+  const de = planningMod.debutJournee(Date.now(), d.fuseau);
+  const occ = planningMod.occurrences(d, de, de + 14 * 24 * 3600 * 1000);
+  const { lives, rappels, suivant, ...reglages } = d;
+  return { planning: reglages, lives, occurrences: occ, apercu: planningMod.construire(d).embed };
+}
+async function salonDuServeur(guildId, salonId) {
+  if (!isId(String(salonId))) return false;
+  const ch = await axios.get(`${API}/channels/${salonId}`, bot());
+  return ch.data.guild_id === guildId;
+}
+
+app.get('/api/planning', requireAuth, requireGuild, (req, res) => res.json({ success: true, ...vuePlanning(req.session.guildId) }));
+
+app.post('/api/planning/config', requireAuth, requireGuild, async (req, res) => {
+  const guildId = req.session.guildId, b = req.body || {}, d = planningMod.get(guildId);
+  try {
+    for (const k of ['salonId', 'salonRappelId']) {
+      if (b[k] === undefined) continue;
+      if (b[k] === '') d[k] = '';
+      else if (await salonDuServeur(guildId, b[k])) d[k] = String(b[k]);
+      else return res.json({ success: false, error: "Ce salon n'appartient pas à ce serveur." });
+    }
+  } catch (err) { return res.json({ success: false, error: friendlyError(err) }); }
+  if (b.actif !== undefined) d.actif = bool(b.actif);
+  if (b.roleRappelId !== undefined) d.roleRappelId = isId(String(b.roleRappelId)) ? String(b.roleRappelId) : '';
+  if (b.rappelMinutes !== undefined) d.rappelMinutes = Math.min(Math.max(parseInt(b.rappelMinutes, 10) || 30, 5), 720);
+  if (b.fuseau !== undefined) { if (!planningMod.fuseauValide(String(b.fuseau))) return res.json({ success: false, error: 'Fuseau horaire inconnu.' }); d.fuseau = String(b.fuseau); }
+  if (b.titre !== undefined) d.titre = String(b.titre).slice(0, 200);
+  if (b.description !== undefined) d.description = String(b.description).slice(0, 1500);
+  if (b.couleur !== undefined && /^#[0-9a-fA-F]{6}$/.test(String(b.couleur))) d.couleur = String(b.couleur);
+  if (b.jours !== undefined) d.jours = Math.min(Math.max(parseInt(b.jours, 10) || 7, 1), 14);
+  planningMod.save(guildId, d);
+  planningMod.rafraichir(guildId, true).catch(() => {});
+  res.json({ success: true, ...vuePlanning(guildId) });
+});
+
+function nettoyerLive(b, ancien = {}) {
+  const titre = String(b.titre ?? ancien.titre ?? '').trim().slice(0, 100);
+  if (!titre) return { error: 'Donne un titre au live.' };
+  const plateforme = PLAN_PF.includes(b.plateforme) ? b.plateforme : (ancien.plateforme || 'twitch');
+  const url = String(b.url ?? ancien.url ?? '').trim().slice(0, 300);
+  if (url && !/^https?:\/\//.test(url)) return { error: "Le lien doit commencer par http:// ou https://." };
+  const debut = Date.parse(b.debut ?? ancien.debut);
+  if (!Number.isFinite(debut)) return { error: 'Date et heure invalides.' };
+  const dureeMin = Math.min(Math.max(parseInt(b.dureeMin ?? ancien.dureeMin, 10) || 120, 15), 720);
+  const recurrence = (b.recurrence ?? ancien.recurrence) === 'hebdo' ? 'hebdo' : 'aucune';
+  return { live: { titre, plateforme, url, debut: new Date(debut).toISOString(), dureeMin, recurrence, description: String(b.description ?? ancien.description ?? '').slice(0, 300) } };
+}
+
+app.post('/api/planning/lives', requireAuth, requireGuild, (req, res) => {
+  const guildId = req.session.guildId, d = planningMod.get(guildId);
+  if (d.lives.length >= 100) return res.json({ success: false, error: 'Limite de 100 lives atteinte.' });
+  const r = nettoyerLive(req.body || {});
+  if (r.error) return res.json({ success: false, error: r.error });
+  d.lives.push({ id: d.suivant, ...r.live, exceptions: {} }); d.suivant++;
+  planningMod.save(guildId, d);
+  planningMod.rafraichir(guildId, true).catch(() => {});
+  res.json({ success: true, ...vuePlanning(guildId) });
+});
+
+app.patch('/api/planning/lives/:id', requireAuth, requireGuild, (req, res) => {
+  const guildId = req.session.guildId, d = planningMod.get(guildId);
+  const live = d.lives.find(x => x.id === parseInt(req.params.id, 10));
+  if (!live) return res.json({ success: false, error: 'Live introuvable.' });
+  const r = nettoyerLive(req.body || {}, live);
+  if (r.error) return res.json({ success: false, error: r.error });
+  if (r.live.debut !== live.debut || r.live.recurrence !== live.recurrence) live.exceptions = {}; // l'horaire change : les anciennes exceptions n'ont plus de sens
+  Object.assign(live, r.live);
+  planningMod.save(guildId, d);
+  planningMod.rafraichir(guildId, true).catch(() => {});
+  res.json({ success: true, ...vuePlanning(guildId) });
+});
+
+app.delete('/api/planning/lives/:id', requireAuth, requireGuild, (req, res) => {
+  const guildId = req.session.guildId, d = planningMod.get(guildId);
+  const n = d.lives.length;
+  d.lives = d.lives.filter(x => x.id !== parseInt(req.params.id, 10));
+  if (d.lives.length === n) return res.json({ success: false, error: 'Live introuvable.' });
+  planningMod.save(guildId, d);
+  planningMod.rafraichir(guildId, true).catch(() => {});
+  res.json({ success: true, ...vuePlanning(guildId) });
+});
+
+// Annuler, reporter ou rétablir UNE occurrence (utile pour les lives hebdomadaires)
+app.post('/api/planning/occurrence', requireAuth, requireGuild, async (req, res) => {
+  const guildId = req.session.guildId, b = req.body || {}, d = planningMod.get(guildId);
+  const live = d.lives.find(x => x.id === parseInt(b.liveId, 10));
+  if (!live) return res.json({ success: false, error: 'Live introuvable.' });
+  const cle = String(b.cle || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cle)) return res.json({ success: false, error: 'Date invalide.' });
+  live.exceptions = live.exceptions || {};
+  const action = b.action;
+  if (action === 'retablir') delete live.exceptions[cle];
+  else if (action === 'annuler') live.exceptions[cle] = { statut: 'annule' };
+  else if (action === 'reporter') {
+    const t = Date.parse(b.debut);
+    if (!Number.isFinite(t)) return res.json({ success: false, error: 'Nouvelle date invalide.' });
+    live.exceptions[cle] = { statut: 'reporte', debut: new Date(t).toISOString() };
+  } else return res.json({ success: false, error: 'Action inconnue.' });
+  planningMod.save(guildId, d);
+  const de = planningMod.debutJournee(Date.now(), d.fuseau) - 24 * 3600 * 1000;
+  const occ = planningMod.occurrences(d, de, de + 400 * 24 * 3600 * 1000).find(o => o.liveId === live.id && o.cle === cle);
+  let annonce = false;
+  if (occ && (action === 'annuler' || action === 'reporter') && bool(b.annoncer)) annonce = await planningMod.annoncerChangement(guildId, occ, action);
+  planningMod.rafraichir(guildId, true).catch(() => {});
+  res.json({ success: true, annonce, ...vuePlanning(guildId) });
+});
+
+app.post('/api/planning/publier', requireAuth, requireGuild, async (req, res) => {
+  const guildId = req.session.guildId, d = planningMod.get(guildId);
+  const salonId = String(req.body?.salonId || d.salonId || '');
+  try {
+    if (!(await salonDuServeur(guildId, salonId))) return res.json({ success: false, error: 'Choisis le salon du planning.' });
+    const r = await planningMod.publier(guildId, salonId);
+    res.json({ success: true, nouveau: r.nouveau, ...vuePlanning(guildId) });
+  } catch (err) { res.json({ success: false, error: friendlyError(err) }); }
 });
 
 // ── API : chaînes ────────────────────────────────────────────
