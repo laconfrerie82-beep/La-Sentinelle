@@ -10,6 +10,7 @@ const holder = require('../clientHolder');
 const tagsMod = require('../tags');
 const planningMod = require('../planning');
 const carteMod = require('../carteMsg');
+const ticketsLib = require('../ticketsLib');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -45,6 +46,7 @@ const DEFAULT_CONFIG = {
   reglement: { salonId: '', messageId: '', roleAcceptationId: '', emoji: '✅', titre: 'Règlement du serveur', contenu: '', mode: 'reaction', roleNonValideId: '', motCle: '', lectureMinSecondes: 15 },
   automod: { actif: false, supprimerAuto: true, avertirMembre: true, salonLogsId: '', motsInterdits: [] },
   structure: { categories: [] },
+  tickets: ticketsLib.DEFAUT,
   tags: { actif: false, format: '[{tag}] {pseudo}', regles: [], reappliquer: true, anciens: [] },
   niveaux: { actif: false, xpParMessage: 15, xpParMinuteVocal: 8, cooldownMessages: 60, salonAnnonceId: '', recompenses: [] },
 };
@@ -274,6 +276,49 @@ app.post('/api/config/niveaux', requireAuth, requireGuild, (req, res) => {
   res.json({ success: true });
 });
 
+// ── API : tickets ────────────────────────────────────────────
+app.get('/api/guild/categories', requireAuth, requireGuild, async (req, res) => {
+  try {
+    const r = await axios.get(`${API}/guilds/${req.session.guildId}/channels`, bot());
+    res.json(r.data.filter(c => c.type === 4).sort((a, b) => a.position - b.position).map(c => ({ id: c.id, name: c.name })));
+  } catch { res.json([]); }
+});
+app.post('/api/config/tickets', requireAuth, requireGuild, async (req, res) => {
+  const guildId = req.session.guildId, config = getConfig(guildId), t = config.tickets, b = req.body || {};
+  const str = (v, n) => String(v ?? '').slice(0, n);
+  try {
+    for (const [k, type] of [['categorieId', 4], ['salonLogsId', 0]]) {
+      if (b[k] === undefined) continue;
+      if (b[k] === '') { t[k] = ''; continue; }
+      if (!isId(String(b[k]))) return res.json({ success: false, error: 'Identifiant invalide.' });
+      const ch = await axios.get(`${API}/channels/${b[k]}`, bot());
+      if (ch.data.guild_id !== guildId || (type === 4 && ch.data.type !== 4)) return res.json({ success: false, error: k === 'categorieId' ? 'Choisis une catégorie de ce serveur.' : "Ce salon n'appartient pas à ce serveur." });
+      t[k] = String(b[k]);
+    }
+  } catch (err) { return res.json({ success: false, error: friendlyError(err) }); }
+  if (b.actif !== undefined) t.actif = bool(b.actif);
+  if (b.pingStaff !== undefined) t.pingStaff = bool(b.pingStaff);
+  if (b.transcript !== undefined) t.transcript = bool(b.transcript);
+  if (b.max !== undefined) t.max = Math.min(Math.max(parseInt(b.max, 10) || 1, 1), 5);
+  if (b.message !== undefined) t.message = str(b.message, 1500);
+  if (Array.isArray(b.rolesStaffIds)) t.rolesStaffIds = [...new Set(b.rolesStaffIds.map(String).filter(isId))].slice(0, 10);
+  if (Array.isArray(b.motifs)) {
+    const vus = new Set();
+    const m = [];
+    for (const x of b.motifs.slice(0, 25)) {
+      const label = str(x && x.label, 80).trim(); if (!label) continue;
+      let id = ticketsLib.slug(x.id || label).slice(0, 30) || 'motif'; const base = id; let i = 2;
+      while (vus.has(id)) id = `${base}-${i++}`;
+      vus.add(id); m.push({ id, emoji: str(x.emoji, 40).trim(), label });
+    }
+    if (!m.length) return res.json({ success: false, error: 'Garde au moins un motif.' });
+    t.motifs = m;
+  }
+  if (t.actif && !t.categorieId) return res.json({ success: false, error: "Choisis d'abord la catégorie où seront créés les tickets." });
+  saveConfig(guildId, config);
+  res.json({ success: true, tickets: t });
+});
+
 // ── API : embeds ─────────────────────────────────────────────
 app.get('/api/embeds', requireAuth, requireGuild, (req, res) => res.json(getEmbeds(req.session.guildId)));
 app.get('/api/embeds/defaults', requireAuth, (req, res) => res.json(DEFAULT_EMBEDS));
@@ -494,7 +539,7 @@ function epCarte(c) {
   };
 }
 // Message « carte » (composants Discord modernes) : bannière, texte, bandeau, blocs, séparateur, boutons
-function epPayloadCarte(item, serveur, mentionRoleId) {
+function epPayloadCarte(item, serveur, mentionRoleId, menu) {
   const c = item.carte || epCarte({}), f = (t) => fill(t, { serveur });
   const inner = [];
   if (c.banniere) inner.push({ type: 12, items: [{ media: { url: c.banniere } }] });
@@ -508,6 +553,7 @@ function epPayloadCarte(item, serveur, mentionRoleId) {
     if (c.separateur) inner.push({ type: 14, divider: true, spacing: 1 });
     inner.push({ type: 1, components: boutons });
   }
+  if (menu) inner.splice(inner.length - (boutons.length ? (c.separateur ? 2 : 1) : 0), 0, menu);
   const container = { type: 17, accent_color: parseInt(c.couleur.slice(1), 16), components: inner };
   const components = [];
   if (isId(String(mentionRoleId))) components.push({ type: 10, content: `<@&${mentionRoleId}>` });
@@ -561,14 +607,14 @@ app.post('/api/embeds-perso', requireAuth, requireGuild, (req, res) => {
   const guildId = req.session.guildId, b = req.body || {}, d = epGet(guildId);
   const nom = String(b.nom || '').trim().slice(0, 80);
   if (!nom) return res.json({ success: false, error: 'Donne un nom à ton embed (pour le retrouver dans la liste).' });
-  const embed = epClean(b.embed), boutons = epBoutons(b.boutons), type = b.type === 'carte' ? 'carte' : 'embed', carte = epCarte(b.carte);
+  const ticket = !!b.ticket, embed = epClean(b.embed), boutons = epBoutons(b.boutons), type = b.type === 'carte' ? 'carte' : 'embed', carte = epCarte(b.carte);
   let item = b.id ? d.liste.find(x => x.id === parseInt(b.id, 10)) : null;
   if (b.id && !item) return res.json({ success: false, error: 'Embed introuvable.' });
   if (!item) {
     if (d.liste.length >= 50) return res.json({ success: false, error: "Limite de 50 embeds atteinte : supprime-en d'abord." });
     item = { id: d.suivant++, publications: [] }; d.liste.push(item);
   }
-  Object.assign(item, { nom, type, embed, carte, boutons, maj: new Date().toISOString() });
+  Object.assign(item, { nom, type, ticket, embed, carte, boutons, maj: new Date().toISOString() });
   epSave(guildId, d);
   res.json({ success: true, id: item.id, liste: d.liste });
 });
@@ -597,11 +643,20 @@ app.post('/api/embeds-perso/:id/publier', requireAuth, requireGuild, async (req,
       embed = toDiscordEmbed(item.embed, vars);
       if (!embed.title && !embed.description && !embed.fields) return res.json({ success: false, error: "L'embed est vide : ajoute un titre, une description ou un champ." });
     }
-    const components = item.boutons && item.boutons.length ? [{ type: 1, components: item.boutons.map(x => ({ type: 2, style: 5, label: x.label, url: x.url })) }] : [];
+    let menu = null;
+    if (item.ticket) {
+      const tk = ticketsLib.lire(getConfig(guildId));
+      if (!tk.categorieId) return res.json({ success: false, error: "Configure d'abord l'onglet Tickets (choisis la catégorie), puis republie." });
+      menu = ticketsLib.menu(tk);
+    }
+    const components = [
+      ...(item.boutons && item.boutons.length ? [{ type: 1, components: item.boutons.map(x => ({ type: 2, style: 5, label: x.label, url: x.url })) }] : []),
+      ...(menu ? [menu] : []),
+    ];
     if (b.messageId) { // mise à jour d'une publication existante
       const pub = item.publications.find(p => p.messageId === String(b.messageId));
       if (!pub) return res.json({ success: false, error: 'Publication introuvable.' });
-      try { await axios.patch(`${API}/channels/${pub.salonId}/messages/${pub.messageId}`, carte ? epPayloadCarte(item, vars.serveur, pub.mentionRoleId) : { embeds: [embed], components }, bot()); }
+      try { await axios.patch(`${API}/channels/${pub.salonId}/messages/${pub.messageId}`, carte ? epPayloadCarte(item, vars.serveur, pub.mentionRoleId, menu) : { embeds: [embed], components }, bot()); }
       catch (err) {
         if (err.response?.status === 404) { item.publications = item.publications.filter(p => p !== pub); epSave(guildId, d); return res.json({ success: false, error: 'Ce message a été supprimé sur Discord : je l\'ai retiré de la liste.', liste: d.liste }); }
         throw err;
@@ -613,7 +668,7 @@ app.post('/api/embeds-perso/:id/publier', requireAuth, requireGuild, async (req,
     const ch = await axios.get(`${API}/channels/${b.salonId}`, bot());
     if (ch.data.guild_id !== guildId) return res.json({ success: false, error: "Ce salon n'appartient pas à ce serveur." });
     let body;
-    if (carte) body = epPayloadCarte(item, vars.serveur, b.mentionRoleId);
+    if (carte) body = epPayloadCarte(item, vars.serveur, b.mentionRoleId, menu);
     else {
       body = { embeds: [embed], allowed_mentions: { parse: [] } };
       if (isId(String(b.mentionRoleId))) { body.content = `<@&${b.mentionRoleId}>`; body.allowed_mentions = { roles: [String(b.mentionRoleId)] }; }
