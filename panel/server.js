@@ -446,6 +446,107 @@ app.post('/api/embeds/publier', requireAuth, requireGuild, async (req, res) => {
   }
 });
 
+// ── API : embeds personnalisés (libres, enregistrés, publiables partout) ──
+const EP_DIR = path.join(__dirname, '..', 'data', 'embedsperso');
+function epGet(guildId) {
+  try { const d = JSON.parse(fs.readFileSync(path.join(EP_DIR, `${guildId}.json`), 'utf8')); return { suivant: d.suivant || 1, liste: Array.isArray(d.liste) ? d.liste : [] }; }
+  catch { return { suivant: 1, liste: [] }; }
+}
+function epSave(guildId, d) { fs.mkdirSync(EP_DIR, { recursive: true }); fs.writeFileSync(path.join(EP_DIR, `${guildId}.json`), JSON.stringify(d, null, 2)); }
+function epClean(e) {
+  e = e && typeof e === 'object' ? e : {};
+  const str = (v, n) => String(v ?? '').slice(0, n);
+  return {
+    couleur: /^#[0-9a-fA-F]{6}$/.test(e.couleur) ? e.couleur : '#5865F2',
+    titre: str(e.titre, 256), description: str(e.description, 4096), image: str(e.image, 500),
+    thumbnail: ['aucun', 'serveur', 'custom'].includes(e.thumbnail) ? e.thumbnail : 'aucun', thumbnailUrl: str(e.thumbnailUrl, 500),
+    footer: str(e.footer, 2048), footerIcon: ['aucun', 'serveur', 'custom'].includes(e.footerIcon) ? e.footerIcon : 'aucun', footerIconUrl: str(e.footerIconUrl, 500),
+    timestamp: !!e.timestamp,
+    champs: (Array.isArray(e.champs) ? e.champs : []).slice(0, 25).map(c => ({ actif: !!c.actif, nom: str(c.nom, 256), valeur: str(c.valeur, 1024), inline: !!c.inline })),
+  };
+}
+function epBoutons(b) {
+  return (Array.isArray(b) ? b : []).slice(0, 5)
+    .filter(x => x && /^https?:\/\/\S+$/.test(String(x.url || '')) && String(x.label || '').trim())
+    .map(x => ({ label: String(x.label).trim().slice(0, 80), url: String(x.url).slice(0, 500) }));
+}
+async function epServeurInfo(guildId) {
+  try { const g = await axios.get(`${API}/guilds/${guildId}`, bot()); return { serveur: g.data.name, serveurIcon: g.data.icon ? `https://cdn.discordapp.com/icons/${guildId}/${g.data.icon}.png?size=128` : '' }; }
+  catch { return { serveur: '', serveurIcon: '' }; }
+}
+
+app.get('/api/embeds-perso', requireAuth, requireGuild, (req, res) => res.json({ success: true, liste: epGet(req.session.guildId).liste }));
+
+app.post('/api/embeds-perso', requireAuth, requireGuild, (req, res) => {
+  const guildId = req.session.guildId, b = req.body || {}, d = epGet(guildId);
+  const nom = String(b.nom || '').trim().slice(0, 80);
+  if (!nom) return res.json({ success: false, error: 'Donne un nom à ton embed (pour le retrouver dans la liste).' });
+  const embed = epClean(b.embed), boutons = epBoutons(b.boutons);
+  let item = b.id ? d.liste.find(x => x.id === parseInt(b.id, 10)) : null;
+  if (b.id && !item) return res.json({ success: false, error: 'Embed introuvable.' });
+  if (!item) {
+    if (d.liste.length >= 50) return res.json({ success: false, error: "Limite de 50 embeds atteinte : supprime-en d'abord." });
+    item = { id: d.suivant++, publications: [] }; d.liste.push(item);
+  }
+  Object.assign(item, { nom, embed, boutons, maj: new Date().toISOString() });
+  epSave(guildId, d);
+  res.json({ success: true, id: item.id, liste: d.liste });
+});
+
+app.delete('/api/embeds-perso/:id', requireAuth, requireGuild, (req, res) => {
+  const guildId = req.session.guildId, d = epGet(guildId), n = d.liste.length;
+  d.liste = d.liste.filter(x => x.id !== parseInt(req.params.id, 10));
+  if (d.liste.length === n) return res.json({ success: false, error: 'Embed introuvable.' });
+  epSave(guildId, d);
+  res.json({ success: true, liste: d.liste });
+});
+
+// Publier dans un salon (nouveau message) ou mettre à jour un message déjà publié
+app.post('/api/embeds-perso/:id/publier', requireAuth, requireGuild, async (req, res) => {
+  const guildId = req.session.guildId, b = req.body || {}, d = epGet(guildId);
+  const item = d.liste.find(x => x.id === parseInt(req.params.id, 10));
+  if (!item) return res.json({ success: false, error: 'Embed introuvable.' });
+  try {
+    const vars = await epServeurInfo(guildId);
+    const embed = toDiscordEmbed(item.embed, vars);
+    if (!embed.title && !embed.description && !embed.fields) return res.json({ success: false, error: "L'embed est vide : ajoute un titre, une description ou un champ." });
+    const components = item.boutons && item.boutons.length ? [{ type: 1, components: item.boutons.map(x => ({ type: 2, style: 5, label: x.label, url: x.url })) }] : [];
+    if (b.messageId) { // mise à jour d'une publication existante
+      const pub = item.publications.find(p => p.messageId === String(b.messageId));
+      if (!pub) return res.json({ success: false, error: 'Publication introuvable.' });
+      try { await axios.patch(`${API}/channels/${pub.salonId}/messages/${pub.messageId}`, { embeds: [embed], components }, bot()); }
+      catch (err) {
+        if (err.response?.status === 404) { item.publications = item.publications.filter(p => p !== pub); epSave(guildId, d); return res.json({ success: false, error: 'Ce message a été supprimé sur Discord : je l\'ai retiré de la liste.', liste: d.liste }); }
+        throw err;
+      }
+      pub.maj = new Date().toISOString(); epSave(guildId, d);
+      return res.json({ success: true, mis_a_jour: true, liste: d.liste });
+    }
+    if (!isId(String(b.salonId))) return res.json({ success: false, error: 'Choisis un salon.' });
+    const ch = await axios.get(`${API}/channels/${b.salonId}`, bot());
+    if (ch.data.guild_id !== guildId) return res.json({ success: false, error: "Ce salon n'appartient pas à ce serveur." });
+    const body = { embeds: [embed], allowed_mentions: { parse: [] } };
+    if (isId(String(b.mentionRoleId))) { body.content = `<@&${b.mentionRoleId}>`; body.allowed_mentions = { roles: [String(b.mentionRoleId)] }; }
+    if (components.length) body.components = components;
+    const sent = await axios.post(`${API}/channels/${b.salonId}/messages`, body, bot());
+    item.publications.push({ salonId: String(b.salonId), messageId: sent.data.id, date: new Date().toISOString() });
+    item.publications = item.publications.slice(-20);
+    epSave(guildId, d);
+    res.json({ success: true, liste: d.liste });
+  } catch (err) { res.json({ success: false, error: friendlyError(err) }); }
+});
+
+app.delete('/api/embeds-perso/:id/publications/:messageId', requireAuth, requireGuild, async (req, res) => {
+  const guildId = req.session.guildId, d = epGet(guildId);
+  const item = d.liste.find(x => x.id === parseInt(req.params.id, 10));
+  const pub = item && item.publications.find(p => p.messageId === req.params.messageId);
+  if (!pub) return res.json({ success: false, error: 'Publication introuvable.' });
+  let supprime = true;
+  try { await axios.delete(`${API}/channels/${pub.salonId}/messages/${pub.messageId}`, bot()); } catch (err) { if (err.response?.status !== 404) supprime = false; }
+  if (supprime) { item.publications = item.publications.filter(p => p !== pub); epSave(guildId, d); }
+  res.json(supprime ? { success: true, liste: d.liste } : { success: false, error: "Impossible de supprimer le message (il faut la permission « Gérer les messages » dans ce salon)." });
+});
+
 // ── API : rôles & tags ───────────────────────────────────────
 const PERMS = {
   voirSalons: 1n << 10n, envoyerMessages: 1n << 11n, integrerLiens: 1n << 14n, joindreFichiers: 1n << 15n,
