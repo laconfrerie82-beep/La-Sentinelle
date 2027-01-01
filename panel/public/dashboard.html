@@ -166,6 +166,7 @@ code{background:#1e1f22;padding:1px 4px;border-radius:3px;font-size:13px}
     <div class="nav-item" data-panel="roles"><span class="ic">🏷️</span><span class="lb">Rôles & Tags</span></div>
     <div class="nav-item" data-panel="structure"><span class="ic">🏗️</span><span class="lb">Structure du serveur</span></div>
     <div class="nav-sec">Contenu</div>
+    <div class="nav-item" data-panel="perso"><span class="ic">🎨</span><span class="lb">Embeds personnalisés</span></div>
     <div class="nav-item" data-panel="planning"><span class="ic">📅</span><span class="lb">Planning des lives</span></div>
     <div class="nav-item" data-panel="chaines"><span class="ic">📺</span><span class="lb">Chaînes & Réseaux</span></div>
   </nav>
@@ -396,6 +397,39 @@ code{background:#1e1f22;padding:1px 4px;border-radius:3px;font-size:13px}
       </div>
     </div>
 
+    <!-- ═════════ EMBEDS PERSONNALISÉS ═════════ -->
+    <div class="panel" id="panel-perso">
+      <div class="cols">
+        <div class="left">
+          <div class="card">
+            <div class="card-title">🗂️ Mes embeds</div>
+            <div id="pe-liste"></div>
+            <div class="actions"><button class="btn btn-secondary" onclick="persoNouveau()">➕ Nouvel embed</button></div>
+          </div>
+          <div class="card">
+            <div class="card-title" id="pe-titre-carte">✏️ Nouvel embed</div>
+            <div class="form-group"><label>Nom (pour le retrouver dans la liste)</label><input type="text" id="pe-nom" maxlength="80" placeholder="Ex : Annonce tournoi, Règles du vocal…"></div>
+          </div>
+          <div data-editor="perso"></div>
+          <div class="card">
+            <div class="card-title">🔗 Boutons de lien (facultatif, 5 max)</div>
+            <div id="pe-boutons"></div>
+          </div>
+          <div class="card">
+            <div class="card-title">📤 Publier</div>
+            <div class="row2">
+              <div class="form-group"><label>Salon</label><select class="sel-channel" id="pe-salon" data-empty="Choisir un salon…"></select></div>
+              <div class="form-group"><label>Mentionner un rôle (facultatif)</label><select class="sel-role" id="pe-role" data-empty="— Personne —"></select></div>
+            </div>
+            <div class="actions"><button class="btn btn-success" onclick="persoPublier(this)">📤 Publier dans ce salon</button></div>
+            <div class="hint">L'embed est d'abord sauvegardé, puis envoyé. Tu peux le publier dans autant de salons que tu veux.</div>
+            <div id="pe-pubs" style="margin-top:14px"></div>
+          </div>
+        </div>
+        <div class="preview-col" data-preview="perso"></div>
+      </div>
+    </div>
+
     <!-- ═════════ PLANNING DES LIVES ═════════ -->
     <div class="panel" id="panel-planning">
       <div class="cols">
@@ -514,10 +548,12 @@ const PANELS = {
   sondage:   ['Sondages', 'Créer un vote avec réactions'],
   roles:     ['Rôles & Tags', 'Tags de pseudo et gestion des rôles'],
   structure: ['Structure du serveur', 'Catégories et salons, créés par le bot'],
+  perso:     ['Embeds personnalisés', 'Crée, enregistre et publie tes propres messages'],
   planning:  ['Planning des lives', 'Programme, rappels et annonces de lives'],
   chaines:   ['Chaînes & Réseaux', 'YouTube, Twitch, TikTok'],
 };
 const VARS_HELP = {
+  perso: '<code>{serveur}</code> (nom du serveur)',
   bienvenue: '{serveur} {message} {count} {userId}',
   reglement: '{titre} {contenu} {emoji}',
   niveau: '{userId} {niveau} {serveur}',
@@ -727,6 +763,7 @@ function bindEditor(el) {
       EMBEDS[mod].champs.splice(parseInt(b.dataset.i, 10), 1);
       renderChamps(mod); renderPreview(mod);
     } else if (act === 'save-embed') {
+      if (mod === 'perso') return persoSauverBtn(b);
       try { await sauverEmbeds(false, b); } catch (e) { toast('❌ ' + e.message, 'error'); }
     } else if (act === 'reset-embed') {
       if (!confirm('Revenir au modèle d\'origine pour cet embed ? (pense à sauvegarder ensuite)')) return;
@@ -817,6 +854,7 @@ function renderPreview(mod) {
     return;
   }
   let extra = '';
+  if (mod === 'perso' && $('pe-boutons')) { const bs = persoBoutons(); if (bs.length) extra = '<div class="e-buttons">' + bs.map(x => `<span class="e-btn">🔗 ${esc(x.label)}</span>`).join('') + '</div>'; }
   if (mod === 'annonce_chaine') extra = '<div class="e-buttons"><span class="e-btn">▶ Regarder</span><span class="e-btn">🔔 S\'abonner</span></div>';
   slot.innerHTML = `<div class="embed" style="border-left-color:${color}"><div class="embed-grid"><div class="e-main">${main}</div>${thumb}</div></div>${extra}`;
 }
@@ -1124,6 +1162,80 @@ async function stApply(btn) {
   } catch (e) { toast('❌ ' + e.message, 'error'); }
   busy(btn, false);
 }
+
+/* ───────── Embeds personnalisés ───────── */
+let PERSO = { liste: [], courant: null };
+const PERSO_DEFAUT = { couleur: '#8A2BE2', titre: '', description: '', image: '', thumbnail: 'aucun', thumbnailUrl: '', footer: '', footerIcon: 'aucun', footerIconUrl: '', timestamp: false, champs: [] };
+function persoBoutons() {
+  return [1, 2, 3, 4, 5].map(i => ({ label: $('pe-b' + i + '-l').value.trim(), url: $('pe-b' + i + '-u').value.trim() })).filter(b => b.label && /^https?:\/\//.test(b.url));
+}
+function persoBoutonsUI(bs) {
+  $('pe-boutons').innerHTML = [1, 2, 3, 4, 5].map(i => {
+    const b = (bs || [])[i - 1] || {};
+    return `<div class="row2"><input type="text" id="pe-b${i}-l" placeholder="Texte du bouton ${i}" maxlength="80" value="${esc(b.label || '')}"><input type="text" id="pe-b${i}-u" placeholder="https://…" value="${esc(b.url || '')}"></div>`;
+  }).join('');
+  $('pe-boutons').oninput = () => renderPreview('perso');
+}
+function persoRender() {
+  $('pe-liste').innerHTML = PERSO.liste.length ? PERSO.liste.map(x => `<div class="item"><div class="grow"><span class="nm">${esc(x.nom)}</span>
+      <div class="ur">${x.publications.length ? '📌 publié dans ' + x.publications.map(p => '#' + esc(chanName(p.salonId))).join(', ') : 'pas encore publié'}</div></div>
+      <button class="btn btn-secondary btn-sm" onclick="persoOuvrir(${x.id})">✏️ Ouvrir</button><button class="btn btn-danger btn-sm" onclick="persoSupprimer(${x.id})">🗑️</button></div>`).join('')
+    : '<div class="empty">Aucun embed pour le moment. Crée le premier ci-dessous.</div>';
+  const cur = PERSO.liste.find(x => x.id === PERSO.courant);
+  $('pe-titre-carte').textContent = cur ? '✏️ Modification : ' + cur.nom : '✏️ Nouvel embed';
+  $('pe-pubs').innerHTML = cur && cur.publications.length ? '<label class="l">Messages déjà publiés</label>' + cur.publications.map(p => `<div class="item"><div class="grow"><span class="nm">#${esc(chanName(p.salonId))}</span><div class="ur">${esc(new Date(p.date).toLocaleString('fr-FR'))}</div></div>
+      <button class="btn btn-primary btn-sm" onclick="persoMaj('${p.messageId}',this)">🔄 Mettre à jour ce message</button><button class="btn btn-danger btn-sm" onclick="persoRetirer('${p.messageId}')">🗑️ Supprimer</button></div>`).join('') : '';
+}
+function persoCharger(x) {
+  EMBEDS.perso = JSON.parse(JSON.stringify(x ? x.embed : PERSO_DEFAUT));
+  PERSO.courant = x ? x.id : null;
+  $('pe-nom').value = x ? x.nom : '';
+  persoBoutonsUI(x ? x.boutons : []);
+  loadEditor('perso'); persoRender();
+}
+const persoNouveau = () => persoCharger(null);
+function persoOuvrir(id) { persoCharger(PERSO.liste.find(x => x.id === id)); $('pe-nom').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+async function persoSave(btn) {
+  readEditor('perso');
+  const r = await api('/api/embeds-perso', { id: PERSO.courant, nom: $('pe-nom').value, embed: EMBEDS.perso, boutons: persoBoutons() });
+  if (!r.success) throw new Error(r.error);
+  PERSO.liste = r.liste; PERSO.courant = r.id; persoRender();
+  return r;
+}
+async function persoSauverBtn(btn) { busy(btn, true); try { await persoSave(); toast('✅ Embed sauvegardé'); } catch (e) { toast('❌ ' + e.message, 'error'); } finally { busy(btn, false); } }
+async function persoPublier(btn) {
+  if (!$('pe-salon').value) return toast('Choisis un salon.', 'error');
+  busy(btn, true);
+  try {
+    await persoSave();
+    const r = await api('/api/embeds-perso/' + PERSO.courant + '/publier', { salonId: $('pe-salon').value, mentionRoleId: $('pe-role').value });
+    if (!r.success) throw new Error(r.error);
+    PERSO.liste = r.liste; persoRender(); toast('✅ Embed publié');
+  } catch (e) { toast('❌ ' + e.message, 'error'); } finally { busy(btn, false); }
+}
+async function persoMaj(messageId, btn) {
+  busy(btn, true);
+  try {
+    await persoSave();
+    const r = await api('/api/embeds-perso/' + PERSO.courant + '/publier', { messageId });
+    if (r.liste) { PERSO.liste = r.liste; persoRender(); }
+    if (!r.success) throw new Error(r.error);
+    toast('✅ Message mis à jour');
+  } catch (e) { toast('❌ ' + e.message, 'error'); } finally { busy(btn, false); }
+}
+async function persoRetirer(messageId) {
+  if (!confirm('Supprimer ce message dans le salon ?')) return;
+  const r = await api(`/api/embeds-perso/${PERSO.courant}/publications/${messageId}`, undefined, 'DELETE');
+  if (!r.success) return toast('❌ ' + r.error, 'error');
+  PERSO.liste = r.liste; persoRender(); toast('🗑️ Message supprimé');
+}
+async function persoSupprimer(id) {
+  if (!confirm('Supprimer cet embed de la liste ? (les messages déjà publiés restent dans Discord)')) return;
+  const r = await api('/api/embeds-perso/' + id, undefined, 'DELETE');
+  if (!r.success) return toast('❌ ' + r.error, 'error');
+  PERSO.liste = r.liste; if (PERSO.courant === id) persoCharger(null); else persoRender(); toast('🗑️ Embed supprimé');
+}
+async function loadPerso() { const r = await api('/api/embeds-perso'); if (r.success) { PERSO.liste = r.liste; persoRender(); } }
 
 /* ───────── Planning des lives ───────── */
 let PL = { planning: {}, lives: [], occurrences: [], apercu: null };
@@ -1504,7 +1616,11 @@ async function init() {
   STRUCT = CFG.structure || { categories: [] }; stRender();
   bindRoles(); applyTags(); loadRoles().catch(() => {}); loadPlanning().catch(() => {}); suivreTags();
   renderChaines();
+  { const o = $('perso__thumbnail').querySelector('option[value=avatar]'); if (o) o.remove(); }
+  DEFAULTS.perso = PERSO_DEFAUT; EMBEDS.perso = JSON.parse(JSON.stringify(PERSO_DEFAUT));
+  persoBoutonsUI([]);
   Object.keys(EMBEDS).forEach(loadEditor);
+  loadPerso().catch(() => {});
 
   // L'aperçu suit aussi les champs des réglages qui alimentent les variables
   const watch = (ids, mod) => ids.forEach(id => $(id).addEventListener('input', () => renderPreview(mod)));
