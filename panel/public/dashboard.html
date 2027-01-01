@@ -141,6 +141,9 @@ code{background:#1e1f22;padding:1px 4px;border-radius:3px;font-size:13px}
 .pv-mem{display:flex;align-items:center;gap:9px;font-size:15px;padding:3px 0}
 .pv-av{width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px;flex-shrink:0}
 .pv-line{font-size:13px;margin:6px 0;line-height:1.5}
+.checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px;max-height:220px;overflow:auto;padding:4px}
+.chk{display:flex;align-items:center;gap:8px;background:#1e1f22;border:1px solid #3f4147;border-radius:6px;padding:6px 10px;font-size:13px;cursor:pointer}
+.chk input{width:auto}
 </style>
 </head>
 <body>
@@ -166,6 +169,7 @@ code{background:#1e1f22;padding:1px 4px;border-radius:3px;font-size:13px}
     <div class="nav-item" data-panel="roles"><span class="ic">🏷️</span><span class="lb">Rôles & Tags</span></div>
     <div class="nav-item" data-panel="structure"><span class="ic">🏗️</span><span class="lb">Structure du serveur</span></div>
     <div class="nav-sec">Contenu</div>
+    <div class="nav-item" data-panel="tickets"><span class="ic">🎫</span><span class="lb">Tickets</span></div>
     <div class="nav-item" data-panel="perso"><span class="ic">🎨</span><span class="lb">Embeds personnalisés</span></div>
     <div class="nav-item" data-panel="planning"><span class="ic">📅</span><span class="lb">Planning des lives</span></div>
     <div class="nav-item" data-panel="chaines"><span class="ic">📺</span><span class="lb">Chaînes & Réseaux</span></div>
@@ -397,6 +401,48 @@ code{background:#1e1f22;padding:1px 4px;border-radius:3px;font-size:13px}
       </div>
     </div>
 
+    <!-- ═════════ TICKETS ═════════ -->
+    <div class="panel" id="panel-tickets">
+      <div class="cols">
+        <div class="left">
+          <div class="card">
+            <div class="card-title">🎫 Réglages des tickets</div>
+            <div class="toggle-row"><div><div class="tl">Système de tickets activé</div></div><label class="switch"><input type="checkbox" id="tk-actif"><span class="slider"></span></label></div>
+            <div class="form-group" style="margin-top:12px"><label>Catégorie où créer les tickets</label><select id="tk-cat"></select>
+              <div class="hint">Crée une catégorie dédiée dans Discord (ex. « 🎫 Tickets »), puis choisis-la ici.</div></div>
+            <div class="form-group"><label>Qui voit les tickets (en plus de la personne) ? — modérateurs, fondateur…</label><div id="tk-roles" class="checks"></div></div>
+            <div class="row2">
+              <div class="form-group"><label>Salon des logs de tickets (facultatif)</label><select class="sel-channel" id="tk-logs" data-empty="— Aucun —"></select></div>
+              <div class="form-group"><label>Tickets ouverts max par personne</label><input type="number" id="tk-max" min="1" max="5" value="1"></div>
+            </div>
+            <div class="toggle-row"><div><div class="tl">Mentionner l'équipe à l'ouverture</div></div><label class="switch"><input type="checkbox" id="tk-ping" checked><span class="slider"></span></label></div>
+            <div class="toggle-row"><div><div class="tl">Joindre la transcription dans les logs à la fermeture</div></div><label class="switch"><input type="checkbox" id="tk-trans" checked><span class="slider"></span></label></div>
+            <div class="form-group" style="margin-top:12px"><label>Message affiché dans le ticket</label><textarea id="tk-msg" rows="3" maxlength="1500"></textarea>
+              <div class="hint">Variables : <code>{user}</code> · <code>{motif}</code> · <code>{serveur}</code></div></div>
+          </div>
+          <div class="card">
+            <div class="card-title">📋 Motifs proposés</div>
+            <div id="tk-motifs"></div>
+            <div class="actions"><button class="btn btn-secondary btn-sm" onclick="tkAddMotif()">➕ Ajouter un motif</button><button class="btn btn-secondary btn-sm" onclick="tkMotifsDefaut()">↩️ Remettre les 5 motifs de départ</button></div>
+            <div class="hint">25 motifs maximum. L'emoji est facultatif (emoji classique).</div>
+          </div>
+          <div class="actions"><button class="btn btn-primary" onclick="tkSave(this)">💾 Sauvegarder les réglages</button></div>
+          <div class="card" style="margin-top:16px">
+            <div class="card-title">📤 Comment publier le menu</div>
+            <div class="hint" style="font-size:13px;line-height:1.6">1. Sauvegarde ces réglages.<br>2. Va dans <b>Embeds personnalisés</b>, crée ton message (titre, texte, image…).<br>3. Coche <b>« Ajouter le menu de création de ticket »</b> dans « Publier », choisis le salon et publie.<br>Si tu modifies les motifs plus tard, clique sur « Mettre à jour ce message » pour rafraîchir le menu.</div>
+          </div>
+          <div class="card">
+            <div class="card-title">🔐 Permissions du bot</div>
+            <div class="hint" style="font-size:13px;line-height:1.6">Le bot doit avoir <b>Gérer les salons</b>, <b>Gérer les rôles</b> et <b>Voir les salons</b> sur le serveur, et pouvoir accéder à la catégorie des tickets. Chaque ticket est un salon privé : seuls la personne, les rôles choisis ci-dessus et le bot le voient.</div>
+          </div>
+        </div>
+        <div class="preview-col"><div class="pcard"><div class="card-title">👁️ Ce que verra le membre</div>
+          <div class="embed" style="border-left-color:#8a2be2"><div class="e-main"><div class="e-title">🎫 Menu de création</div><div class="e-desc" id="tk-apercu-msg"></div>
+          <div style="margin-top:10px;background:#1e1f22;border:1px solid #3f4147;border-radius:6px;padding:10px 12px;color:#b5bac1">🎫 Choisis le motif de ta demande ⌄</div>
+          <div id="tk-apercu" style="margin-top:8px;background:#2b2d31;border-radius:6px;padding:6px 0"></div></div></div></div></div>
+      </div>
+    </div>
+
     <!-- ═════════ EMBEDS PERSONNALISÉS ═════════ -->
     <div class="panel" id="panel-perso">
       <div class="cols">
@@ -436,6 +482,7 @@ code{background:#1e1f22;padding:1px 4px;border-radius:3px;font-size:13px}
               <div class="form-group"><label>Salon</label><select class="sel-channel" id="pe-salon" data-empty="Choisir un salon…"></select></div>
               <div class="form-group"><label>Mentionner un rôle (facultatif)</label><select class="sel-role" id="pe-role" data-empty="— Personne —"></select></div>
             </div>
+            <div class="toggle-row"><div><div class="tl">🎫 Ajouter le menu de création de ticket</div><div class="hint">Les membres choisissent un motif dans un menu : un salon privé est créé (réglages dans l'onglet Tickets).</div></div><label class="switch"><input type="checkbox" id="pe-ticket"><span class="slider"></span></label></div>
             <div class="actions"><button class="btn btn-success" onclick="persoPublier(this)">📤 Publier dans ce salon</button></div>
             <div class="hint">L'embed est d'abord sauvegardé, puis envoyé. Tu peux le publier dans autant de salons que tu veux.</div>
             <div id="pe-pubs" style="margin-top:14px"></div>
@@ -563,6 +610,7 @@ const PANELS = {
   sondage:   ['Sondages', 'Créer un vote avec réactions'],
   roles:     ['Rôles & Tags', 'Tags de pseudo et gestion des rôles'],
   structure: ['Structure du serveur', 'Catégories et salons, créés par le bot'],
+  tickets:   ['Tickets', 'Demandes d\'aide dans des salons privés'],
   perso:     ['Embeds personnalisés', 'Crée, enregistre et publie tes propres messages'],
   planning:  ['Planning des lives', 'Programme, rappels et annonces de lives'],
   chaines:   ['Chaînes & Réseaux', 'YouTube, Twitch, TikTok'],
@@ -1230,6 +1278,56 @@ async function stApply(btn) {
   busy(btn, false);
 }
 
+/* ───────── Tickets ───────── */
+let TK = { motifs: [] };
+const TK_DEFAUT = [
+  { id: 'montage', emoji: '🎬', label: 'Aide au montage vidéo' }, { id: 'chaine', emoji: '📺', label: 'Aide à la création de chaîne' },
+  { id: 'ia', emoji: '🤖', label: "Aide à l'apprentissage de l'IA" }, { id: 'musique', emoji: '🎵', label: 'Aide à la création musicale' },
+  { id: 'serveur', emoji: '🖥️', label: "Aide à l'ouverture de serveur" },
+];
+function tkLireMotifs() {
+  return [...$('tk-motifs').querySelectorAll('.tk-row')].map(r => ({ id: r.dataset.id || '', emoji: r.querySelector('.tk-e').value.trim(), label: r.querySelector('.tk-l').value.trim() }));
+}
+function tkMotifsUI() {
+  $('tk-motifs').innerHTML = TK.motifs.map((m, i) => `<div class="row2 tk-row" data-id="${esc(m.id || '')}" style="grid-template-columns:70px 1fr auto;align-items:center">
+    <input type="text" class="tk-e" maxlength="16" value="${esc(m.emoji || '')}" placeholder="😀" style="text-align:center"><input type="text" class="tk-l" maxlength="80" value="${esc(m.label || '')}" placeholder="Nom du motif">
+    <button class="btn btn-danger btn-sm" onclick="tkDelMotif(${i})">🗑️</button></div>`).join('');
+  tkApercu();
+}
+function tkApercu() {
+  const ms = tkLireMotifs();
+  $('tk-apercu').innerHTML = ms.filter(m => m.label).map(m => `<div style="padding:6px 12px;color:#dbdee1">${esc(m.emoji)} ${esc(m.label)}</div>`).join('') || '<div class="empty">Aucun motif</div>';
+  $('tk-apercu-msg').textContent = 'Clique sur le menu et choisis ton motif : un salon privé sera créé pour toi et l\'équipe.';
+}
+function tkAddMotif() { TK.motifs = tkLireMotifs(); if (TK.motifs.length >= 25) return toast('25 motifs maximum.', 'error'); TK.motifs.push({ id: '', emoji: '', label: '' }); tkMotifsUI(); }
+function tkDelMotif(i) { TK.motifs = tkLireMotifs(); TK.motifs.splice(i, 1); tkMotifsUI(); }
+function tkMotifsDefaut() { if (confirm('Remplacer la liste par les 5 motifs de départ ?')) { TK.motifs = JSON.parse(JSON.stringify(TK_DEFAUT)); tkMotifsUI(); } }
+async function loadTickets() {
+  const t = (CFG && CFG.tickets) || {};
+  TK.motifs = (t.motifs && t.motifs.length ? t.motifs : TK_DEFAUT).map(m => ({ ...m }));
+  let cats = []; try { cats = await api('/api/guild/categories'); } catch { /* vide */ }
+  $('tk-cat').innerHTML = '<option value="">— Choisir une catégorie —</option>' + cats.map(c => `<option value="${c.id}">📁 ${esc(c.name)}</option>`).join('');
+  $('tk-cat').value = t.categorieId || '';
+  $('tk-roles').innerHTML = ROLES.map(r => `<label class="chk"><input type="checkbox" value="${r.id}" ${(t.rolesStaffIds || []).includes(r.id) ? 'checked' : ''}> @ ${esc(r.name)}</label>`).join('') || '<div class="hint">Aucun rôle.</div>';
+  $('tk-actif').checked = !!t.actif; $('tk-max').value = t.max || 1; $('tk-ping').checked = t.pingStaff !== false; $('tk-trans').checked = t.transcript !== false;
+  $('tk-msg').value = t.message || "Bonjour {user} ! Ta demande : **{motif}**.\nExplique-nous ton besoin en détail : un membre de l'équipe va te répondre dès que possible.";
+  setSel('tk-logs', t.salonLogsId || '');
+  tkMotifsUI();
+  $('tk-motifs').addEventListener('input', tkApercu);
+}
+async function tkSave(btn) {
+  busy(btn, true);
+  try {
+    const r = await api('/api/config/tickets', {
+      actif: $('tk-actif').checked, categorieId: $('tk-cat').value, salonLogsId: $('tk-logs').value, max: $('tk-max').value,
+      pingStaff: $('tk-ping').checked, transcript: $('tk-trans').checked, message: $('tk-msg').value,
+      rolesStaffIds: [...$('tk-roles').querySelectorAll('input:checked')].map(i => i.value), motifs: tkLireMotifs(),
+    });
+    if (!r.success) throw new Error(r.error);
+    CFG.tickets = r.tickets; TK.motifs = r.tickets.motifs.map(m => ({ ...m })); tkMotifsUI(); toast('✅ Réglages des tickets sauvegardés');
+  } catch (e) { toast('❌ ' + e.message, 'error'); } finally { busy(btn, false); }
+}
+
 /* ───────── Embeds personnalisés ───────── */
 let PERSO = { liste: [], courant: null, type: 'carte', carte: null };
 const CARTE_DEFAUT = { couleur: '#8A2BE2', banniere: '', titre: '', description: '', bandeau: '', blocs: [], separateur: true };
@@ -1324,6 +1422,7 @@ function persoCharger(x) {
   $('pe-type').value = x ? (x.type || 'embed') : 'carte';
   persoEcrireCarte(x ? x.carte : null);
   $('pe-nom').value = x ? x.nom : '';
+  $('pe-ticket').checked = !!(x && x.ticket);
   persoBoutonsUI(x ? x.boutons : []);
   loadEditor('perso'); persoRender(); persoType();
 }
@@ -1331,7 +1430,7 @@ const persoNouveau = () => persoCharger(null);
 function persoOuvrir(id) { persoCharger(PERSO.liste.find(x => x.id === id)); $('pe-nom').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
 async function persoSave(btn) {
   readEditor('perso');
-  const r = await api('/api/embeds-perso', { id: PERSO.courant, nom: $('pe-nom').value, type: $('pe-type').value, carte: persoLireCarte(), embed: EMBEDS.perso, boutons: persoBoutons() });
+  const r = await api('/api/embeds-perso', { id: PERSO.courant, nom: $('pe-nom').value, type: $('pe-type').value, ticket: $('pe-ticket').checked, carte: persoLireCarte(), embed: EMBEDS.perso, boutons: persoBoutons() });
   if (!r.success) throw new Error(r.error);
   PERSO.liste = r.liste; PERSO.courant = r.id; persoRender();
   return r;
@@ -1756,7 +1855,7 @@ async function init() {
   $('pe-carte').addEventListener('input', () => renderPreview('perso')); $('pe-carte').addEventListener('change', () => renderPreview('perso'));
   persoEcrireCarte(null);
   Object.keys(EMBEDS).forEach(loadEditor); persoType();
-  loadPerso().catch(() => {});
+  loadPerso().catch(() => {}); loadTickets().catch(() => {});
 
   // L'aperçu suit aussi les champs des réglages qui alimentent les variables
   const watch = (ids, mod) => ids.forEach(id => $(id).addEventListener('input', () => renderPreview(mod)));
