@@ -3,6 +3,7 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const { getChaines, saveChaines } = require('./chainesUtils');
 const { getEmbed, buildEmbed } = require('./utils');
+const carte = require('./carteMsg');
 const { DEFAULT_EMBEDS } = require('./embedConfig');
 
 const YT_INTERVAL = 5 * 60 * 1000;
@@ -41,12 +42,20 @@ async function annoncer(client, guildId, chaine, d) {
   if (channel.guildId && channel.guildId !== guildId) throw new Error("le salon n'appartient pas à ce serveur");
 
   const cfg = getEmbed(guildId, 'annonce_chaine');
+  const role = chaine.roleMentionId;
+  if (carte.estCarte(cfg)) {
+    const imposee = d.couleur && cfg.couleur === DEFAULT_EMBEDS.annonce_chaine.couleur ? d.couleur : undefined;
+    const body = carte.payload(cfg, { serveur: '', ...d.vars }, {
+      mention: role ? `<@&${role}>` : '', allowed: role ? { roles: [role] } : { parse: [] }, couleur: imposee,
+      boutonsExtra: d.boutons.map(b => ({ type: 2, style: 5, label: String(b.label).slice(0, 80), url: b.url })),
+    });
+    if (body) { await carte.envoyer(channel, body); return; }
+  }
   const embed = buildEmbed(cfg, { serveur: '', ...d.vars });
   if (d.couleur && cfg.couleur === DEFAULT_EMBEDS.annonce_chaine.couleur) embed.setColor(d.couleur);
 
   const row = new ActionRowBuilder().addComponents(
     d.boutons.map(b => new ButtonBuilder().setLabel(b.label).setStyle(ButtonStyle.Link).setURL(b.url)));
-  const role = chaine.roleMentionId;
   await channel.send({
     content: role ? `<@&${role}>` : undefined,
     embeds: [embed],
