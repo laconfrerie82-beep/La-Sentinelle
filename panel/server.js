@@ -9,6 +9,7 @@ const { getChaines, saveChaines, getNextId } = require('../chainesUtils');
 const holder = require('../clientHolder');
 const tagsMod = require('../tags');
 const planningMod = require('../planning');
+const carteMod = require('../carteMsg');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -298,6 +299,9 @@ app.post('/api/embeds', requireAuth, requireGuild, (req, res) => {
       champs: (Array.isArray(e.champs) ? e.champs : []).slice(0, 25).map(c => ({
         actif: !!c.actif, nom: str(c.nom, 256), valeur: str(c.valeur, 1024), inline: !!c.inline,
       })),
+      style: e.style === 'carte' ? 'carte' : 'embed',
+      banniere: str(e.banniere, 500),
+      boutons: epBoutons(e.boutons),
     };
   }
   saveEmbeds(req.session.guildId, clean);
@@ -387,34 +391,42 @@ app.post('/api/embeds/publier', requireAuth, requireGuild, async (req, res) => {
       }
       if (/R[ée]agis avec/.test(embedCfg.footer || '')) embedCfg.footer = 'Clique sur le bouton pour lire et accepter';
     }
-    const embed = toDiscordEmbed(embedCfg, vars);
-    if (!embed.title && !embed.description && !embed.fields) return fail("L'embed est vide : ajoute un titre, une description ou un champ.");
-
-    const body = { embeds: [embed] };
-    if (isId(String(mentionRoleId))) {
-      body.content = `<@&${mentionRoleId}>`;
-      body.allowed_mentions = { roles: [String(mentionRoleId)] };
-    } else {
-      body.allowed_mentions = { parse: [] };
-    }
-    if (Array.isArray(boutons) && boutons.length) {
-      const links = boutons.slice(0, 5)
-        .filter(b => b && /^https?:\/\//.test(b.url || ''))
-        .map(b => ({ type: 2, style: 5, label: String(b.label || 'Lien').slice(0, 80), url: b.url }));
-      if (links.length) body.components = [{ type: 1, components: links }];
-    }
-
+    const useCarte = carteMod.estCarte(embedCfg);
+    const roleOk = isId(String(mentionRoleId));
+    const liens = (Array.isArray(boutons) ? boutons : []).slice(0, 5)
+      .filter(b => b && /^https?:\/\//.test(b.url || ''))
+      .map(b => ({ type: 2, style: 5, label: String(b.label || 'Lien').slice(0, 80), url: b.url }));
+    const boutonRegl = { type: 2, style: 1, label: 'Lire et accepter le règlement', emoji: { name: '📖' }, custom_id: 'regl:lire' };
     if (parBouton) {
       if (!config.reglement.contenu || !config.reglement.contenu.trim()) return fail('Rédige le texte du règlement (il sera lu page par page) avant de publier.');
       if (!config.reglement.roleAcceptationId) return fail('Choisis le rôle donné après acceptation, puis sauvegarde.');
-      body.components = [{ type: 1, components: [{ type: 2, style: 1, label: 'Lire et accepter le règlement', emoji: { name: '📖' }, custom_id: 'regl:lire' }] }];
+    }
+    let embed = null, body;
+    if (useCarte) {
+      body = carteMod.payload(embedCfg, vars, {
+        mention: roleOk ? `<@&${mentionRoleId}>` : '', allowed: roleOk ? { roles: [String(mentionRoleId)] } : { parse: [] },
+        boutonsExtra: parBouton ? [boutonRegl] : liens,
+      });
+      if (!body) return fail('La carte est vide : ajoute une bannière, un titre ou un texte.');
+    } else {
+      embed = toDiscordEmbed(embedCfg, vars);
+      if (!embed.title && !embed.description && !embed.fields) return fail("L'embed est vide : ajoute un titre, une description ou un champ.");
+      body = { embeds: [embed] };
+      if (roleOk) {
+        body.content = `<@&${mentionRoleId}>`;
+        body.allowed_mentions = { roles: [String(mentionRoleId)] };
+      } else {
+        body.allowed_mentions = { parse: [] };
+      }
+      if (liens.length) body.components = [{ type: 1, components: liens }];
+      if (parBouton) body.components = [{ type: 1, components: [boutonRegl] }];
     }
 
     // Mise à jour du règlement déjà publié
     if (mod === 'reglement' && update) {
       const r = config.reglement;
       if (!r.salonId || !r.messageId) return fail('Aucun règlement publié à mettre à jour.');
-      await axios.patch(`${API}/channels/${r.salonId}/messages/${r.messageId}`, { embeds: [embed], components: parBouton ? body.components : [] }, bot());
+      await axios.patch(`${API}/channels/${r.salonId}/messages/${r.messageId}`, useCarte ? body : { embeds: [embed], components: parBouton ? body.components : [] }, bot());
       return res.json({ success: true, messageId: r.messageId });
     }
 
@@ -470,6 +482,74 @@ function epBoutons(b) {
     .filter(x => x && /^https?:\/\/\S+$/.test(String(x.url || '')) && String(x.label || '').trim())
     .map(x => ({ label: String(x.label).trim().slice(0, 80), url: String(x.url).slice(0, 500) }));
 }
+function epCarte(c) {
+  c = c && typeof c === 'object' ? c : {};
+  const str = (v, n) => String(v ?? '').slice(0, n);
+  const url = (v) => /^https?:\/\/\S+$/.test(String(v || '')) ? String(v).slice(0, 500) : '';
+  return {
+    couleur: /^#[0-9a-fA-F]{6}$/.test(c.couleur) ? c.couleur : '#8A2BE2',
+    banniere: url(c.banniere), titre: str(c.titre, 256), description: str(c.description, 1500), bandeau: url(c.bandeau),
+    blocs: (Array.isArray(c.blocs) ? c.blocs : []).slice(0, 6).map(b => ({ titre: str(b.titre, 100), texte: str(b.texte, 500) })).filter(b => b.titre || b.texte),
+    separateur: c.separateur !== false,
+  };
+}
+// Message « carte » (composants Discord modernes) : bannière, texte, bandeau, blocs, séparateur, boutons
+function epPayloadCarte(item, serveur, mentionRoleId) {
+  const c = item.carte || epCarte({}), f = (t) => fill(t, { serveur });
+  const inner = [];
+  if (c.banniere) inner.push({ type: 12, items: [{ media: { url: c.banniere } }] });
+  const txt = [c.titre ? `## ${f(c.titre)}` : '', f(c.description)].filter(Boolean).join('\n');
+  if (txt) inner.push({ type: 10, content: txt.slice(0, 1900) });
+  if (c.bandeau) inner.push({ type: 12, items: [{ media: { url: c.bandeau } }] });
+  const blocs = c.blocs.map(b => [b.titre ? `**${f(b.titre)}**` : '', f(b.texte)].filter(Boolean).join('\n')).join('\n\n');
+  if (blocs) inner.push({ type: 10, content: blocs.slice(0, 1900) });
+  const boutons = (item.boutons || []).map(x => ({ type: 2, style: 5, label: x.label, url: x.url }));
+  if (boutons.length) {
+    if (c.separateur) inner.push({ type: 14, divider: true, spacing: 1 });
+    inner.push({ type: 1, components: boutons });
+  }
+  const container = { type: 17, accent_color: parseInt(c.couleur.slice(1), 16), components: inner };
+  const components = [];
+  if (isId(String(mentionRoleId))) components.push({ type: 10, content: `<@&${mentionRoleId}>` });
+  components.push(container);
+  return { flags: 32768, components, allowed_mentions: isId(String(mentionRoleId)) ? { roles: [String(mentionRoleId)] } : { parse: [] } };
+}
+
+// ── Images hébergées par le panel (servies sur /media) ──
+const MEDIA_DIR = path.join(__dirname, '..', 'data', 'medias');
+app.use('/media', express.static(MEDIA_DIR, { maxAge: '7d', index: false, dotfiles: 'deny' }));
+function typeImage(b) {
+  if (b.length > 12 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'png';
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpg';
+  if (b.length > 6 && b.toString('latin1', 0, 4) === 'GIF8') return 'gif';
+  if (b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return 'webp';
+  return null;
+}
+app.post('/api/medias', requireAuth, requireGuild, express.raw({ type: () => true, limit: '8mb' }), (req, res) => {
+  const guildId = req.session.guildId;
+  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.json({ success: false, error: 'Aucune image reçue.' });
+  const ext = typeImage(req.body);
+  if (!ext) return res.json({ success: false, error: 'Format non accepté : utilise PNG, JPG, GIF ou WEBP.' });
+  const dossier = path.join(MEDIA_DIR, guildId);
+  fs.mkdirSync(dossier, { recursive: true });
+  if (fs.readdirSync(dossier).length >= 200) return res.json({ success: false, error: "Limite de 200 images atteinte : supprime-en d'abord." });
+  const slug = String(req.query.nom || 'image').replace(/\.[^.]*$/, '').normalize('NFD').replace(/[^\w-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'image';
+  const fichier = `${require('crypto').randomBytes(5).toString('hex')}-${slug}.${ext}`;
+  fs.writeFileSync(path.join(dossier, fichier), req.body);
+  res.json({ success: true, url: `${req.protocol}://${req.get('host')}/media/${guildId}/${fichier}`, nom: fichier });
+});
+app.get('/api/medias', requireAuth, requireGuild, (req, res) => {
+  const guildId = req.session.guildId, dossier = path.join(MEDIA_DIR, guildId);
+  let liste = [];
+  try { liste = fs.readdirSync(dossier).map(n => ({ nom: n, url: `${req.protocol}://${req.get('host')}/media/${guildId}/${n}`, date: fs.statSync(path.join(dossier, n)).mtimeMs })).sort((a, b) => b.date - a.date); } catch { /* aucun */ }
+  res.json({ success: true, liste });
+});
+app.delete('/api/medias/:nom', requireAuth, requireGuild, (req, res) => {
+  const nom = path.basename(String(req.params.nom));
+  try { fs.unlinkSync(path.join(MEDIA_DIR, req.session.guildId, nom)); res.json({ success: true }); }
+  catch { res.json({ success: false, error: 'Image introuvable.' }); }
+});
+
 async function epServeurInfo(guildId) {
   try { const g = await axios.get(`${API}/guilds/${guildId}`, bot()); return { serveur: g.data.name, serveurIcon: g.data.icon ? `https://cdn.discordapp.com/icons/${guildId}/${g.data.icon}.png?size=128` : '' }; }
   catch { return { serveur: '', serveurIcon: '' }; }
@@ -481,14 +561,14 @@ app.post('/api/embeds-perso', requireAuth, requireGuild, (req, res) => {
   const guildId = req.session.guildId, b = req.body || {}, d = epGet(guildId);
   const nom = String(b.nom || '').trim().slice(0, 80);
   if (!nom) return res.json({ success: false, error: 'Donne un nom à ton embed (pour le retrouver dans la liste).' });
-  const embed = epClean(b.embed), boutons = epBoutons(b.boutons);
+  const embed = epClean(b.embed), boutons = epBoutons(b.boutons), type = b.type === 'carte' ? 'carte' : 'embed', carte = epCarte(b.carte);
   let item = b.id ? d.liste.find(x => x.id === parseInt(b.id, 10)) : null;
   if (b.id && !item) return res.json({ success: false, error: 'Embed introuvable.' });
   if (!item) {
     if (d.liste.length >= 50) return res.json({ success: false, error: "Limite de 50 embeds atteinte : supprime-en d'abord." });
     item = { id: d.suivant++, publications: [] }; d.liste.push(item);
   }
-  Object.assign(item, { nom, embed, boutons, maj: new Date().toISOString() });
+  Object.assign(item, { nom, type, embed, carte, boutons, maj: new Date().toISOString() });
   epSave(guildId, d);
   res.json({ success: true, id: item.id, liste: d.liste });
 });
@@ -508,13 +588,20 @@ app.post('/api/embeds-perso/:id/publier', requireAuth, requireGuild, async (req,
   if (!item) return res.json({ success: false, error: 'Embed introuvable.' });
   try {
     const vars = await epServeurInfo(guildId);
-    const embed = toDiscordEmbed(item.embed, vars);
-    if (!embed.title && !embed.description && !embed.fields) return res.json({ success: false, error: "L'embed est vide : ajoute un titre, une description ou un champ." });
+    const carte = item.type === 'carte';
+    let embed = null;
+    if (carte) {
+      const c = item.carte || {};
+      if (!c.banniere && !c.titre && !c.description && !c.bandeau && !(c.blocs || []).length) return res.json({ success: false, error: 'La carte est vide : ajoute un titre, un texte ou une image.' });
+    } else {
+      embed = toDiscordEmbed(item.embed, vars);
+      if (!embed.title && !embed.description && !embed.fields) return res.json({ success: false, error: "L'embed est vide : ajoute un titre, une description ou un champ." });
+    }
     const components = item.boutons && item.boutons.length ? [{ type: 1, components: item.boutons.map(x => ({ type: 2, style: 5, label: x.label, url: x.url })) }] : [];
     if (b.messageId) { // mise à jour d'une publication existante
       const pub = item.publications.find(p => p.messageId === String(b.messageId));
       if (!pub) return res.json({ success: false, error: 'Publication introuvable.' });
-      try { await axios.patch(`${API}/channels/${pub.salonId}/messages/${pub.messageId}`, { embeds: [embed], components }, bot()); }
+      try { await axios.patch(`${API}/channels/${pub.salonId}/messages/${pub.messageId}`, carte ? epPayloadCarte(item, vars.serveur, pub.mentionRoleId) : { embeds: [embed], components }, bot()); }
       catch (err) {
         if (err.response?.status === 404) { item.publications = item.publications.filter(p => p !== pub); epSave(guildId, d); return res.json({ success: false, error: 'Ce message a été supprimé sur Discord : je l\'ai retiré de la liste.', liste: d.liste }); }
         throw err;
@@ -525,11 +612,15 @@ app.post('/api/embeds-perso/:id/publier', requireAuth, requireGuild, async (req,
     if (!isId(String(b.salonId))) return res.json({ success: false, error: 'Choisis un salon.' });
     const ch = await axios.get(`${API}/channels/${b.salonId}`, bot());
     if (ch.data.guild_id !== guildId) return res.json({ success: false, error: "Ce salon n'appartient pas à ce serveur." });
-    const body = { embeds: [embed], allowed_mentions: { parse: [] } };
-    if (isId(String(b.mentionRoleId))) { body.content = `<@&${b.mentionRoleId}>`; body.allowed_mentions = { roles: [String(b.mentionRoleId)] }; }
-    if (components.length) body.components = components;
+    let body;
+    if (carte) body = epPayloadCarte(item, vars.serveur, b.mentionRoleId);
+    else {
+      body = { embeds: [embed], allowed_mentions: { parse: [] } };
+      if (isId(String(b.mentionRoleId))) { body.content = `<@&${b.mentionRoleId}>`; body.allowed_mentions = { roles: [String(b.mentionRoleId)] }; }
+      if (components.length) body.components = components;
+    }
     const sent = await axios.post(`${API}/channels/${b.salonId}/messages`, body, bot());
-    item.publications.push({ salonId: String(b.salonId), messageId: sent.data.id, date: new Date().toISOString() });
+    item.publications.push({ salonId: String(b.salonId), messageId: sent.data.id, date: new Date().toISOString(), mentionRoleId: isId(String(b.mentionRoleId)) ? String(b.mentionRoleId) : '' });
     item.publications = item.publications.slice(-20);
     epSave(guildId, d);
     res.json({ success: true, liste: d.liste });
