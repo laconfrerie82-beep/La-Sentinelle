@@ -1,5 +1,6 @@
 const { Events } = require('discord.js');
 const { getConfig, getEmbed, buildEmbed } = require('../utils');
+const carte = require('../carteMsg');
 
 module.exports = {
   name: Events.MessageCreate,
@@ -19,13 +20,15 @@ module.exports = {
       const salonLogs = message.guild.channels.cache.get(am.salonLogsId);
       if (salonLogs) {
         const embedConfig = getEmbed(message.guild.id, 'automod');
-        const embed = buildEmbed(embedConfig, {
+        const vars = {
           userId: message.author.id,
           salonId: message.channel.id,
           mot: motTrouve,
           serveur: message.guild.name,
-        });
-        await salonLogs.send({ embeds: [embed] });
+        };
+        const body = carte.estCarte(embedConfig) ? carte.payload(embedConfig, vars) : null;
+        if (body) await carte.envoyer(salonLogs, body);
+        else await salonLogs.send({ embeds: [buildEmbed(embedConfig, vars)] });
       }
     }
   },
