@@ -1,5 +1,6 @@
 const { Events } = require('discord.js');
 const { getConfig, getUserData, saveUserData, getNiveau, getEmbed, buildEmbed } = require('../utils');
+const carte = require('../carteMsg');
 
 module.exports = {
   name: Events.MessageCreate,
@@ -20,13 +21,15 @@ module.exports = {
       const salon = message.guild.channels.cache.get(config.niveaux.salonAnnonceId);
       if (salon) {
         const embedConfig = getEmbed(message.guild.id, 'niveau');
-        const embed = buildEmbed(embedConfig, {
+        const vars = {
           userId: message.author.id,
           niveau: nouveauNiveau,
           avatarUrl: message.author.displayAvatarURL({ dynamic: true }),
           serveur: message.guild.name,
-        });
-        await salon.send({ embeds: [embed] });
+        };
+        const body = carte.estCarte(embedConfig) ? carte.payload(embedConfig, vars) : null;
+        if (body) await carte.envoyer(salon, body);
+        else await salon.send({ embeds: [buildEmbed(embedConfig, vars)] });
       }
       const recompense = config.niveaux.recompenses.find(r => r.niveau === nouveauNiveau && r.roleId);
       if (recompense) {
